@@ -1,4 +1,5 @@
 # Test de faisabilité : pour chaque site candidat, vérifie robots.txt, status, taille du HTML et nombre de liens.
+import re                                               # pour reconnaître un lien de modèle avec une expression régulière
 import requests                                         # pour les requêtes HTTP
 from urllib.robotparser import RobotFileParser          # module standard qui lit et interprète un robots.txt
 from urllib.parse import urlparse                       # pour extraire le domaine d'une URL
@@ -30,7 +31,6 @@ for url in candidates:                                  # on teste chaque site u
     except requests.exceptions.RequestException as e:   # erreur réseau
         print(f"{urlparse(url).netloc:55} ERREUR : {e}")    # on affiche l'erreur et on passe au site suivant
 
-import re                                                                       # pour reconnaître un lien de modèle avec une expression régulière
 
 for page in [0, 1]:                                                             # on teste les 2 premières pages de la liste
     url = f"https://huggingface.co/models?pipeline_tag=summarization&sort=downloads&p={page}"   # ?p= : le numéro de page

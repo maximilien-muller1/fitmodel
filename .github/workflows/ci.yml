@@ -1,0 +1,33 @@
+# Intégration continue : vérifie chaque PR et chaque push sur main.
+# Une PR ne peut être fusionnée que si ces vérifications passent (règle de protection de main).
+name: CI
+
+on:
+  pull_request:            # à chaque PR
+  push:
+    branches: [main]       # et à chaque fusion sur main
+
+jobs:
+  lint:                                    # qualité du code Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4          # récupère le code de la PR
+      - uses: astral-sh/setup-uv@v5        # installe uv
+      - name: Ruff (erreurs et style)
+        run: uvx ruff check .              # analyse statique : imports inutiles, variables non définies, erreurs de syntaxe…
+
+  compose:                                 # l'infrastructure démarre-t-elle ?
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Valider docker-compose.yml
+        run: docker compose config -q      # erreur si le fichier est invalide
+      - name: Démarrer les services et attendre qu'ils soient sains
+        run: docker compose up -d --wait   # --wait : échoue si un service n'est pas "healthy"
+      - name: Vérifier Elasticsearch
+        run: curl -fsS http://localhost:9200
+      - name: Arrêter
+        if: always()
+        run: docker compose down -v
+
+  # tests:  (à ajouter avec le lot 1 : pytest sur le nettoyage et les sélecteurs du spider)
