@@ -1,8 +1,13 @@
 # Test de faisabilité : pour chaque site candidat, vérifie robots.txt, status, taille du HTML et nombre de liens.
-import requests                                         # pour les requêtes HTTP
-from urllib.robotparser import RobotFileParser          # module standard qui lit et interprète un robots.txt
-from urllib.parse import urlparse                       # pour extraire le domaine d'une URL
-from bs4 import BeautifulSoup                           # pour parser le HTML
+# Imports de la librairie standard (ordre alphabétique, exigé par Ruff) :
+# re = expressions régulières ; urlparse = découper une URL ; RobotFileParser = lire un robots.txt
+import re
+from urllib.parse import urlparse
+from urllib.robotparser import RobotFileParser
+
+# Librairies externes : requests = requêtes HTTP ; BeautifulSoup = parser le HTML
+import requests
+from bs4 import BeautifulSoup
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"  # un UA de navigateur
 
@@ -19,7 +24,7 @@ for url in candidates:                                  # on teste chaque site u
     try:                                                # le robots.txt peut être inaccessible : on protège l'appel
         rp.read()                                       # télécharge et interprète le robots.txt
         allowed = rp.can_fetch(UA, url)                 # True si cette page est autorisée pour notre User-Agent
-    except Exception:                                   # en cas de problème de lecture…
+    except (OSError, ValueError):                       # robots.txt illisible (réseau, URL invalide)…
         allowed = "?"                                   # …on note "inconnu"
     try:                                                # la requête elle-même peut échouer (timeout, DNS…)
         r = requests.get(url, headers={"User-Agent": UA}, timeout=15)   # UNE seule requête par site : on reste poli
@@ -30,7 +35,6 @@ for url in candidates:                                  # on teste chaque site u
     except requests.exceptions.RequestException as e:   # erreur réseau
         print(f"{urlparse(url).netloc:55} ERREUR : {e}")    # on affiche l'erreur et on passe au site suivant
 
-import re                                                                       # pour reconnaître un lien de modèle avec une expression régulière
 
 for page in [0, 1]:                                                             # on teste les 2 premières pages de la liste
     url = f"https://huggingface.co/models?pipeline_tag=summarization&sort=downloads&p={page}"   # ?p= : le numéro de page
