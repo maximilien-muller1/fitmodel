@@ -1,0 +1,68 @@
+# docker-compose.yml : lance toute l'infrastructure du projet avec `docker compose up`
+# Lot 0 : bases de données uniquement. Les services scraper, api et front seront ajoutés dans les lots suivants.
+
+services:
+  mongo:                                   # MongoDB : stockage de référence (documents bruts + nettoyés)
+    image: mongo:7                         # version 7 de MongoDB
+    container_name: fitmodel-mongo       # nom fixe, plus lisible dans `docker ps`
+    ports:
+      - "27017:27017"                      # port de la machine : port du conteneur
+    volumes:
+      - mongo_data:/data/db                # les données survivent à un `docker compose down`
+    healthcheck:                           # Docker vérifie que Mongo répond avant de lancer les services qui en dépendent
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:                                   # Redis : modèles déjà vus (incrémental) + cache des recherches
+    image: redis:7
+    container_name: fitmodel-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  elasticsearch:                           # Elasticsearch : index de recherche
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.1   # même version que le client Python du cours
+    container_name: fitmodel-es
+    environment:
+      - discovery.type=single-node         # un seul nœud : suffisant en local
+      - xpack.security.enabled=false       # pas de mot de passe en développement local
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g         # limite la mémoire utilisée par ES
+    ports:
+      - "9200:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  kibana:                                  # Kibana : interface pour explorer ES pendant le développement (optionnel)
+    image: docker.elastic.co/kibana/kibana:8.15.1
+    container_name: fitmodel-kibana
+    profiles: ["dev"]                      # ne démarre qu'avec `docker compose --profile dev up`
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  # --- À ajouter dans les lots suivants ---
+  # scraper:   (lot 1)  build: ./scraper   → dépend de mongo + redis
+  # api:       (lot 6)  build: ./api       → dépend de elasticsearch + redis
+  # front:     (lot 8)  build: ./front     → dépend de api
+
+volumes:                                   # volumes nommés : stockage persistant géré par Docker
+  mongo_data:
+  redis_data:
+  es_data:

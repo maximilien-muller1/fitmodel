@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# Secrets et configuration locale
+.env
+# Données locales et exports
+data/
+*.jsonl
+*.log
+# Notebooks
+.ipynb_checkpoints/
+# Système / éditeurs
+.DS_Store
+.vscode/
+.idea/
