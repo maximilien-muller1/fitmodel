@@ -7,8 +7,9 @@ import scrapy
 
 # Adresse d'une page de liste : une tâche, triée par téléchargements, page n
 LIST_URL = "https://huggingface.co/models?pipeline_tag={task}&sort=downloads&p={page}"
-# Paramètres d'URL des étiquettes d'une fiche qu'on veut récupérer
-TAG_KEYS = ("license", "language", "library", "dataset", "pipeline_tag")
+# Paramètres d'URL des étiquettes encore affichées sous forme de liens /models?clé=valeur
+# (la licence et les datasets ne sont plus des liens de ce type : ils sont lus à part dans parse_model)
+TAG_KEYS = ("language", "library", "pipeline_tag")
 
 
 class ModelsSpider(scrapy.Spider):
@@ -56,13 +57,20 @@ class ModelsSpider(scrapy.Spider):
     def parse_model(self, response, task, list_card_texts):
         # Identifiant du modèle à partir de l'URL : /facebook/bart-large-cnn -> facebook/bart-large-cnn
         model_id = urlparse(response.url).path.strip("/")
-        # Étiquettes de la fiche, lues dans l'URL des liens (?license=license:mit, ?language=en…)
+        # Étiquettes de la fiche, lues dans l'URL des liens (?language=en, ?library=transformers…)
         tags = {key: [] for key in TAG_KEYS}
         for href in response.css('a[href*="/models?"]::attr(href)').getall():
             for key, values in parse_qs(urlparse(href).query).items():
                 if key in tags:
-                    # "license:mit" -> "mit" ; "dataset:cnn_dailymail" -> "cnn_dailymail"
+                    # "language:en" -> "en" (certaines valeurs sont préfixées par leur type)
                     tags[key].extend(v.split(":", 1)[-1] for v in values)
+        # La licence n'est plus un lien (changement du site constaté le 15/12/2026) :
+        # on lit le texte affiché juste après le libellé « License: », ex : <span>License:</span> <span>mit</span>
+        tags["license"] = response.xpath('//span[normalize-space()="License:"]/following-sibling::span[1]/text()').getall()
+        # Les datasets (d'entraînement ou d'évaluation) sont des liens /datasets/organisation/nom?… :
+        # on enlève le paramètre éventuel (?eval_result=…) et on garde "organisation/nom"
+        dataset_links = response.css('a[href^="/datasets/"]::attr(href)').getall()
+        tags["dataset"] = ["/".join(urlparse(href).path.split("/")[2:4]) for href in dataset_links]
         # Dédoublonne chaque liste d'étiquettes en gardant l'ordre
         tags = {key: list(dict.fromkeys(vals)) for key, vals in tags.items()}
         # Bloc de texte de la model card (classe stable "model-card-content", pas la classe générée)
