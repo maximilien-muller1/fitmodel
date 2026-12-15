@@ -34,8 +34,8 @@ SCRAPER_TASKS = os.getenv(
     "SCRAPER_TASKS",
     "text-generation,summarization,feature-extraction,text-classification,question-answering",
 ).split(",")
-# Nombre maximum de pages de liste par tâche (environ 30 modèles par page)
-SCRAPER_MAX_PAGES_PER_TASK = int(os.getenv("SCRAPER_MAX_PAGES_PER_TASK", "10"))
+# Nombre maximum de pages de liste par tâche (30 modèles par page) : 2 pages x 5 tâches ≈ 300 modèles
+SCRAPER_MAX_PAGES_PER_TASK = int(os.getenv("SCRAPER_MAX_PAGES_PER_TASK", "2"))
 
 # --- Stockage ---
 # Le pipeline qui écrit chaque item dans MongoDB (le nombre = l'ordre d'exécution)

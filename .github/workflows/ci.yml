@@ -22,8 +22,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Valider docker-compose.yml
         run: docker compose config -q      # erreur si le fichier est invalide
-      - name: Démarrer les services et attendre qu'ils soient sains
-        run: docker compose up -d --wait   # --wait : échoue si un service n'est pas "healthy"
+      - name: Construire l'image du scraper
+        run: docker compose build scraper  # vérifie que le Dockerfile fonctionne (le scraper n'est pas lancé en CI :
+                                           # il interrogerait Hugging Face à chaque PR)
+      - name: Démarrer les bases de données et attendre qu'elles soient saines
+        run: docker compose up -d --wait mongo redis elasticsearch   # --wait : échoue si un service n'est pas "healthy"
       - name: Vérifier Elasticsearch
         run: curl -fsS http://localhost:9200
       - name: Arrêter

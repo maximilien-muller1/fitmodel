@@ -1,5 +1,5 @@
 # docker-compose.yml : lance toute l'infrastructure du projet avec `docker compose up`
-# Lot 0 : bases de données uniquement. Les services scraper, api et front seront ajoutés dans les lots suivants.
+# Lot 0 : bases de données. Lot 1 : scraper. Les services api et front seront ajoutés dans les lots suivants.
 
 services:
   mongo:                                   # MongoDB : stockage de référence (documents bruts + nettoyés)
@@ -57,8 +57,21 @@ services:
       elasticsearch:
         condition: service_healthy
 
+  scraper:                                 # Scrapy : collecte les fiches Hugging Face et les écrit dans Mongo `raw`
+    build: ./scraper                       # image construite à partir de scraper/Dockerfile
+    container_name: fitmodel-scraper
+    environment:                           # réglages lus par settings.py ; ${VAR:-défaut} = valeur du fichier .env, sinon défaut
+      - MONGO_URI=mongodb://mongo:27017    # "mongo" = nom du service : Docker Compose le traduit en adresse du conteneur
+      - MONGO_DB=${MONGO_DB:-fitmodel}
+      - SCRAPER_TASKS=${SCRAPER_TASKS:-text-generation,summarization,feature-extraction,text-classification,question-answering}
+      - SCRAPER_MAX_PAGES_PER_TASK=${SCRAPER_MAX_PAGES_PER_TASK:-2}   # 2 pages x 5 tâches x 30 modèles ≈ 300 modèles
+      - DOWNLOAD_DELAY=${DOWNLOAD_DELAY:-2}
+    depends_on:
+      mongo:
+        condition: service_healthy         # attend que Mongo réponde avant de commencer la collecte
+    restart: "no"                          # une collecte complète puis arrêt (relance incrémentale : lot 4)
+
   # --- À ajouter dans les lots suivants ---
-  # scraper:   (lot 1)  build: ./scraper   → dépend de mongo + redis
   # api:       (lot 6)  build: ./api       → dépend de elasticsearch + redis
   # front:     (lot 8)  build: ./front     → dépend de api
 
