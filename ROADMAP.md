@@ -31,9 +31,9 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 ## Semaine du 15 décembre
 
 ### Lot 5 – Elasticsearch 🟢🔵 (A)
-- [ ] Mapping explicite (aucun mapping dynamique), chaque type justifié
-- [ ] Analyzer anglais pour le texte des fiches
-- [ ] Script `scripts/reindex.py` : reconstruit l'index entièrement depuis Mongo, sans re-scraper 🟣
+- [x] Mapping explicite (aucun mapping dynamique), chaque type justifié
+- [x] Analyzer anglais pour le texte des fiches
+- [x] Script `scripts/reindex.py` : reconstruit l'index entièrement depuis Mongo, sans re-scraper 🟣
 
 ### Lot 6 – API FastAPI 🟢🔵 (B)
 - [ ] `/search` : recherche plein texte

@@ -75,6 +75,36 @@ docker compose ps                 # vérifie que tout est "healthy"
 └── CONTRIBUTING.md        # règles de travail en binôme
 ```
 
+## Indexation (Elasticsearch)
+
+L'index `models` est une copie cherchable de la collection Mongo `clean`. Son mapping (le type de chaque champ, commenté) est dans [`scripts/reindex.py`](scripts/reindex.py) ; les choix sont justifiés dans `docs/decisions.md` (D12, D13).
+
+```bash
+uv run scripts/reindex.py                  # supprime l'index et le reconstruit depuis clean, sans re-scraper
+curl -s localhost:9200/models/_count       # nombre de documents indexés
+curl -s "localhost:9200/models/_search?q=description:summarizing&pretty"    # recherche plein texte
+curl -s -XPOST localhost:9200/models/_analyze -H 'Content-Type: application/json' -d '{"field": "description", "text": "Summarizing engineers"}'    # ce que l'analyzer fait des mots
+```
+
+Pour essayer avant que `clean` soit rempli par le nettoyage (lot 3), on peut y charger les 5 documents d'exemple de [`scripts/exemples_clean.json`](scripts/exemples_clean.json) :
+
+```bash
+docker exec -i fitmodel-mongo mongoimport --db fitmodel --collection clean --jsonArray --mode upsert --upsertFields model_id < scripts/exemples_clean.json
+```
+
+Format attendu d'un document `clean` (proposition, à valider avec les lots 2 et 3) :
+
+| Champ | Type | Exemple |
+|---|---|---|
+| `model_id`, `author`, `name` | texte | `facebook/bart-large-cnn`, `facebook`, `bart-large-cnn` |
+| `task`, `license` | texte | `summarization`, `mit` |
+| `languages`, `libraries`, `datasets` | listes de textes | `["en"]` |
+| `downloads`, `likes` | entiers | `1020740`, `1650` |
+| `params_billions` | décimal, ou absent si inconnu | `0.4` |
+| `last_modified` | date ISO | `2024-02-13T18:02:05Z` |
+| `description` | texte de la fiche, sans Markdown ni code | |
+| `url` | texte | `https://huggingface.co/facebook/bart-large-cnn` |
+
 ## Choix techniques
 
 Les décisions importantes et leur justification sont tracées dans [`docs/decisions.md`](docs/decisions.md).
