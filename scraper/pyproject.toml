@@ -1,0 +1,9 @@
+[project]
+name = "fitmodel-scraper"
+version = "0.1.0"
+description = "Collecte des fiches de modèles Hugging Face pour Fitmodel"
+requires-python = ">=3.12"
+dependencies = [
+    "scrapy==2.11.2",
+    "pymongo>=4.9",
+]

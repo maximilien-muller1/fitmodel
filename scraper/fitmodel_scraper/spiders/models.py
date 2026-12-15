@@ -1,0 +1,86 @@
+"""Spider : parcourt les listes de modèles Hugging Face par tâche, puis chaque fiche de modèle."""
+
+from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlparse
+
+import scrapy
+
+# Adresse d'une page de liste : une tâche, triée par téléchargements, page n
+LIST_URL = "https://huggingface.co/models?pipeline_tag={task}&sort=downloads&p={page}"
+# Paramètres d'URL des étiquettes d'une fiche qu'on veut récupérer
+TAG_KEYS = ("license", "language", "library", "dataset", "pipeline_tag")
+
+
+class ModelsSpider(scrapy.Spider):
+    # Nom utilisé pour lancer le spider : `scrapy crawl models`
+    name = "models"
+    # Le spider ne suit jamais de lien hors de huggingface.co
+    allowed_domains = ["huggingface.co"]
+
+    def start_requests(self):
+        # Une première requête (page 0) par tâche configurée dans settings.py
+        for task in self.settings.getlist("SCRAPER_TASKS"):
+            yield scrapy.Request(
+                LIST_URL.format(task=task, page=0),
+                callback=self.parse_list,
+                cb_kwargs={"task": task, "page": 0},
+            )
+
+    def parse_list(self, response, task, page):
+        # Chaque carte de modèle de la page de liste
+        cards = response.css("article.overview-card-wrapper")
+        # Page vide : fin de la liste pour cette tâche (ou structure du site changée)
+        if not cards:
+            self.logger.warning("Aucune carte trouvée : tâche=%s page=%s", task, page)
+            self.crawler.stats.inc_value("fitmodel/empty_list_page")
+            return
+        for card in cards:
+            # Lien relatif vers la fiche, ex : /facebook/bart-large-cnn
+            href = card.css("a::attr(href)").get()
+            # Textes visibles de la carte, sans les séparateurs "•" (nettoyés au lot 3)
+            card_texts = [t.strip() for t in card.css("::text").getall() if t.strip() and t.strip() != "•"]
+            # On visite la fiche du modèle, en transmettant ce qu'on sait déjà
+            yield response.follow(
+                href,
+                callback=self.parse_model,
+                cb_kwargs={"task": task, "list_card_texts": card_texts},
+            )
+        # Page suivante, tant qu'on n'a pas atteint le maximum configuré
+        if page + 1 < self.settings.getint("SCRAPER_MAX_PAGES_PER_TASK"):
+            yield scrapy.Request(
+                LIST_URL.format(task=task, page=page + 1),
+                callback=self.parse_list,
+                cb_kwargs={"task": task, "page": page + 1},
+            )
+
+    def parse_model(self, response, task, list_card_texts):
+        # Identifiant du modèle à partir de l'URL : /facebook/bart-large-cnn -> facebook/bart-large-cnn
+        model_id = urlparse(response.url).path.strip("/")
+        # Étiquettes de la fiche, lues dans l'URL des liens (?license=license:mit, ?language=en…)
+        tags = {key: [] for key in TAG_KEYS}
+        for href in response.css('a[href*="/models?"]::attr(href)').getall():
+            for key, values in parse_qs(urlparse(href).query).items():
+                if key in tags:
+                    # "license:mit" -> "mit" ; "dataset:cnn_dailymail" -> "cnn_dailymail"
+                    tags[key].extend(v.split(":", 1)[-1] for v in values)
+        # Dédoublonne chaque liste d'étiquettes en gardant l'ordre
+        tags = {key: list(dict.fromkeys(vals)) for key, vals in tags.items()}
+        # Bloc de texte de la model card (classe stable "model-card-content", pas la classe générée)
+        card = response.css(".model-card-content")
+        card_text = " ".join(t.strip() for t in card.css("::text").getall() if t.strip())
+        # Fiche sans texte : on le signale (compteur + log) au lieu de l'ignorer en silence
+        if not card_text:
+            self.logger.warning("Model card vide : %s", model_id)
+            self.crawler.stats.inc_value("fitmodel/empty_model_card")
+        # L'item brut, stocké tel quel dans Mongo `raw` (le nettoyage vient au lot 3)
+        yield {
+            "model_id": model_id,
+            "url": response.url,
+            "task": task,
+            "list_card_texts": list_card_texts,
+            "tags": tags,
+            "card_text": card_text,
+            "card_html": card.get(),
+            "http_status": response.status,
+            "scraped_at": datetime.now(UTC).isoformat(),
+        }
