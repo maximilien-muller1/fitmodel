@@ -30,4 +30,13 @@ jobs:
         if: always()
         run: docker compose down -v
 
-  # tests:  (à ajouter avec le lot 1 : pytest sur le nettoyage et les sélecteurs du spider)
+  tests:                                   # tests automatiques du scraper, sur des pages enregistrées (sans Internet)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scraper         # les commandes s'exécutent dans le dossier du scraper
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Pytest
+        run: uv run pytest                 # installe les versions de uv.lock (+ pytest) puis lance les tests

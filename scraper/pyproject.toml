@@ -12,3 +12,14 @@ dependencies = [
     "twisted==25.5.0",
     "pymongo==4.9.1",
 ]
+
+# Dépendances utiles seulement pour développer (tests), pas installées dans l'image Docker
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+# Les tests importent le package fitmodel_scraper qui se trouve dans ce dossier
+pythonpath = ["."]
+testpaths = ["tests"]
