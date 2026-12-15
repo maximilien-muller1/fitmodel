@@ -7,9 +7,25 @@
 # ///
 """Index Elasticsearch `models` : son mapping (le type de chaque champ) et sa reconstruction depuis Mongo.
 
+Le script supprime l'index, le recrée avec le mapping ci-dessous, puis y recopie tous les documents de la
+collection Mongo `clean`. Aucune requête vers Hugging Face : on peut reconstruire l'index à tout moment,
+sans re-scraper.
+
 Lancement depuis la racine du dépôt : `uv run scripts/reindex.py`
 (uv lit les dépendances déclarées en haut de ce fichier et les installe tout seul)
 """
+
+import os
+import sys
+
+from elasticsearch import Elasticsearch, helpers
+from pymongo import MongoClient
+
+# Adresses des bases : localhost depuis le Mac, noms des services ("mongo", "elasticsearch") depuis Docker Compose
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+MONGO_DB = os.getenv("MONGO_DB", "fitmodel")
+ES_URL = os.getenv("ES_URL", "http://localhost:9200")
+ES_INDEX = os.getenv("ES_INDEX", "models")
 
 # --- Réglages de l'index ---
 SETTINGS = {
@@ -57,3 +73,50 @@ MAPPINGS = {
         "url": {"type": "keyword", "index": False},
     },
 }
+
+# Les champs déclarés dans le mapping : ce sont les seuls qu'on envoie à Elasticsearch
+FIELDS = list(MAPPINGS["properties"])
+
+
+def to_es_document(clean_doc):
+    """Garde seulement les champs du mapping qui ont une valeur (le _id interne de Mongo, par exemple, est ignoré)."""
+    return {field: clean_doc[field] for field in FIELDS if clean_doc.get(field) is not None}
+
+
+def index_actions(clean_docs):
+    """Une action d'indexation par modèle, pour l'API bulk d'Elasticsearch.
+
+    _id = model_id : réindexer un modèle remplace son document au lieu d'en créer un deuxième.
+    """
+    for doc in clean_docs:
+        yield {"_index": ES_INDEX, "_id": doc["model_id"], "_source": to_es_document(doc)}
+
+
+def main():
+    es = Elasticsearch(ES_URL)
+    mongo = MongoClient(MONGO_URI)
+    clean = mongo[MONGO_DB]["clean"]
+
+    total = clean.count_documents({})
+    if total == 0:
+        print("Attention : la collection clean est vide (lancer d'abord la collecte puis le nettoyage)")
+
+    # 1) On repart de zéro : suppression de l'index s'il existe, puis recréation avec notre mapping
+    es.indices.delete(index=ES_INDEX, ignore_unavailable=True)
+    es.indices.create(index=ES_INDEX, settings=SETTINGS, mappings=MAPPINGS)
+
+    # 2) Envoi de tous les documents par paquets (API bulk) : bien plus rapide qu'une requête par document
+    indexed, errors = helpers.bulk(es, index_actions(clean.find()), raise_on_error=False)
+
+    # 3) Bilan : les documents refusés (mauvais type, champ inconnu…) sont affichés, pas ignorés en silence
+    es.indices.refresh(index=ES_INDEX)
+    print(f"{indexed}/{total} modèles indexés dans '{ES_INDEX}', {len(errors)} refusés")
+    for error in errors[:5]:
+        print("  refusé :", error)
+    mongo.close()
+    # Code de sortie 1 s'il y a eu des refus : la CI (ou Docker Compose) voit que la réindexation a échoué
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
