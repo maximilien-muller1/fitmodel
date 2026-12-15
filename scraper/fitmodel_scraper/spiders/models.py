@@ -38,13 +38,16 @@ class ModelsSpider(scrapy.Spider):
         for card in cards:
             # Lien relatif vers la fiche, ex : /facebook/bart-large-cnn
             href = card.css("a::attr(href)").get()
+            # Date de dernière mise à jour du modèle : déjà au format ISO dans l'attribut datetime,
+            # ex : <time datetime="2024-02-13T18:02:05">Feb 13, 2024</time> (servira à l'incrémental, lot 4)
+            last_modified = card.css("time::attr(datetime)").get()
             # Textes visibles de la carte, sans les séparateurs "•" (nettoyés au lot 3)
             card_texts = [t.strip() for t in card.css("::text").getall() if t.strip() and t.strip() != "•"]
             # On visite la fiche du modèle, en transmettant ce qu'on sait déjà
             yield response.follow(
                 href,
                 callback=self.parse_model,
-                cb_kwargs={"task": task, "list_card_texts": card_texts},
+                cb_kwargs={"task": task, "list_card_texts": card_texts, "last_modified": last_modified},
             )
         # Page suivante, tant qu'on n'a pas atteint le maximum configuré
         if page + 1 < self.settings.getint("SCRAPER_MAX_PAGES_PER_TASK"):
@@ -54,7 +57,7 @@ class ModelsSpider(scrapy.Spider):
                 cb_kwargs={"task": task, "page": page + 1},
             )
 
-    def parse_model(self, response, task, list_card_texts):
+    def parse_model(self, response, task, list_card_texts, last_modified=None):
         # Identifiant du modèle à partir de l'URL : /facebook/bart-large-cnn -> facebook/bart-large-cnn
         model_id = urlparse(response.url).path.strip("/")
         # Étiquettes de la fiche, lues dans l'URL des liens (?language=en, ?library=transformers…)
@@ -85,6 +88,7 @@ class ModelsSpider(scrapy.Spider):
             "model_id": model_id,
             "url": response.url,
             "task": task,
+            "last_modified": last_modified,
             "list_card_texts": list_card_texts,
             "tags": tags,
             "card_text": card_text,
