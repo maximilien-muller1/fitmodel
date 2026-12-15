@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
 import scrapy
+from scrapy.spidermiddlewares.httperror import HttpError
 
 # Adresse d'une page de liste : une tâche, triée par téléchargements, page n
 LIST_URL = "https://huggingface.co/models?pipeline_tag={task}&sort=downloads&p={page}"
@@ -29,6 +30,7 @@ class ModelsSpider(scrapy.Spider):
             yield scrapy.Request(
                 LIST_URL.format(task=task, page=0),
                 callback=self.parse_list,
+                errback=self.on_error,
                 cb_kwargs={"task": task, "page": 0},
             )
 
@@ -52,6 +54,7 @@ class ModelsSpider(scrapy.Spider):
             yield response.follow(
                 href,
                 callback=self.parse_model,
+                errback=self.on_error,
                 cb_kwargs={"task": task, "list_card_texts": card_texts, "last_modified": last_modified},
             )
         # Page suivante, tant qu'on n'a pas atteint le maximum configuré
@@ -59,6 +62,7 @@ class ModelsSpider(scrapy.Spider):
             yield scrapy.Request(
                 LIST_URL.format(task=task, page=page + 1),
                 callback=self.parse_list,
+                errback=self.on_error,
                 cb_kwargs={"task": task, "page": page + 1},
             )
 
@@ -96,10 +100,23 @@ class ModelsSpider(scrapy.Spider):
         # Bloc de texte de la model card (classe stable "model-card-content", pas la classe générée)
         card = response.css(".model-card-content")
         card_text = " ".join(t.strip() for t in card.css("::text").getall() if t.strip())
-        # Fiche sans texte : on le signale (compteur + log) au lieu de l'ignorer en silence
+        # Fiche sans texte : on le signale dans les logs au lieu de l'ignorer en silence
         if not card_text:
             self.logger.warning("Model card vide : %s", model_id)
-            self.crawler.stats.inc_value("fitmodel/empty_model_card")
+        # Un compteur par champ absent, affiché dans les statistiques de fin de collecte
+        # (ex : fitmodel/missing_field/likes = 12). Certains manques sont normaux (modèle sans licence),
+        # mais un compteur qui grimpe d'un coup signale que le site a sans doute changé.
+        expected_fields = {
+            "last_modified": last_modified,
+            "downloads": downloads,
+            "likes": likes,
+            "model_size": model_size,
+            "license": tags["license"],
+            "card_text": card_text,
+        }
+        for field, value in expected_fields.items():
+            if not value:
+                self.crawler.stats.inc_value(f"fitmodel/missing_field/{field}")
         # L'item brut, stocké tel quel dans Mongo `raw` (le nettoyage vient au lot 3)
         yield {
             "model_id": model_id,
@@ -116,3 +133,17 @@ class ModelsSpider(scrapy.Spider):
             "http_status": response.status,
             "scraped_at": datetime.now(UTC).isoformat(),
         }
+
+    def on_error(self, failure):
+        # Appelée par Scrapy quand une requête échoue : page introuvable (404), 429 toujours là après les
+        # réessais (RETRY_TIMES dans settings.py), délai dépassé… On compte et on journalise l'erreur,
+        # la collecte continue avec les autres pages.
+        if failure.check(HttpError):
+            # Le serveur a répondu, mais avec un code d'erreur
+            status = failure.value.response.status
+            self.logger.error("Erreur HTTP %s : %s", status, failure.request.url)
+            self.crawler.stats.inc_value(f"fitmodel/http_error/{status}")
+        else:
+            # Pas de réponse du tout (coupure réseau, délai dépassé, nom de domaine introuvable…)
+            self.logger.error("Requête échouée (%s) : %s", failure.type.__name__, failure.request.url)
+            self.crawler.stats.inc_value("fitmodel/request_failed")
