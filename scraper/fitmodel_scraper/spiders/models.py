@@ -12,6 +12,11 @@ LIST_URL = "https://huggingface.co/models?pipeline_tag={task}&sort=downloads&p={
 TAG_KEYS = ("language", "library", "pipeline_tag")
 
 
+def strip_or_none(text):
+    """Texte trouvé par un sélecteur, sans espaces autour ; None si le sélecteur n'a rien trouvé."""
+    return text.strip() if text else None
+
+
 class ModelsSpider(scrapy.Spider):
     # Nom utilisé pour lancer le spider : `scrapy crawl models`
     name = "models"
@@ -76,6 +81,18 @@ class ModelsSpider(scrapy.Spider):
         tags["dataset"] = ["/".join(urlparse(href).path.split("/")[2:4]) for href in dataset_links]
         # Dédoublonne chaque liste d'étiquettes en gardant l'ordre
         tags = {key: list(dict.fromkeys(vals)) for key, vals in tags.items()}
+        # Statistiques de la fiche, repérées grâce à leur libellé affiché (plus stable que les classes CSS).
+        # On garde le texte tel qu'affiché ("1,020,740", "1.65k", "0.4B params") : conversion en nombres au lot 3.
+        # Téléchargements du dernier mois : <dt>Downloads last month</dt> <dd>1,020,740</dd>
+        downloads = strip_or_none(
+            response.xpath('//dt[contains(., "Downloads last month")]/following-sibling::dd[1]/text()').get()
+        )
+        # Likes : texte du bouton qui ouvre la liste des personnes ayant aimé le modèle
+        likes = strip_or_none(response.css('button[title="See users who liked this repository"]::text').get())
+        # Taille du modèle : <div>Model size</div> <div>0.4B params</div> (absente pour certains formats)
+        model_size = strip_or_none(
+            response.xpath('//div[normalize-space()="Model size"]/following-sibling::div[1]/text()').get()
+        )
         # Bloc de texte de la model card (classe stable "model-card-content", pas la classe générée)
         card = response.css(".model-card-content")
         card_text = " ".join(t.strip() for t in card.css("::text").getall() if t.strip())
@@ -89,6 +106,9 @@ class ModelsSpider(scrapy.Spider):
             "url": response.url,
             "task": task,
             "last_modified": last_modified,
+            "downloads": downloads,
+            "likes": likes,
+            "model_size": model_size,
             "list_card_texts": list_card_texts,
             "tags": tags,
             "card_text": card_text,
