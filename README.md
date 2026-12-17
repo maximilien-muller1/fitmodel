@@ -127,6 +127,28 @@ Un document de `clean` :
 
 Tests du stockage sur une vraie base (ignorés si MongoDB ne tourne pas) : `docker compose up -d mongo`, puis `cd scraper && uv run pytest`.
 
+## Nettoyage (`raw` → `clean`)
+
+Le service `cleaner` démarre tout seul quand la collecte est terminée (`docker compose up`). Il relit toute la collection `raw` et réécrit chaque modèle dans `clean` (remplacement + upsert sur `model_id`) : on peut corriger une règle et relancer sans re-scraper, sans doublon. Les règles sont dans [`scraper/fitmodel_scraper/cleaning.py`](scraper/fitmodel_scraper/cleaning.py) (fonctions pures, testées une par une).
+
+```bash
+docker compose up cleaner                     # relancer le nettoyage seul
+docker compose logs cleaner                   # bilan : fiches nettoyées, échecs, champs absents
+cd scraper && uv run python -m fitmodel_scraper.clean    # sans Docker (Mongo doit tourner)
+```
+
+| Champ `raw` | Champ `clean` | Règle |
+|---|---|---|
+| `downloads` « 1,020,740 », `likes` « 1.65k » | entiers `1020740`, `1650` | séparateurs retirés, suffixes k / M / B convertis |
+| `model_size` « 0.4B params », « 137M params » | `params_billions` `0.4`, `0.137` | converti en milliards de paramètres |
+| `last_modified` « 2024-02-13T18:02:05 » | date `2024-02-13T18:02:05Z` | date MongoDB, en UTC |
+| `tags.license` « Apache 2.0 », « MIT », rien | `license` `apache-2.0`, `mit`, `unknown` | minuscules, tirets, variantes regroupées |
+| `tags.language`, `tags.library`, `tags.dataset` | `languages`, `libraries`, `datasets` | sans doublon ni valeur vide (langues et librairies en minuscules) |
+| `card_html` | `description` | texte sans blocs de code (`<pre>`) ni restes de Markdown |
+| `model_id` | `author`, `name` | découpé sur le `/` |
+
+**Champs manquants** : un champ facultatif absent ou illisible n'est **pas inventé** (pas de « 0 téléchargement ») : il est absent du document et listé dans `missing_fields`, comme une licence non déclarée (`license: "unknown"`). Le bilan du nettoyage affiche le nombre de fiches par champ manquant. Justifications : D16 à D18.
+
 ## Structure du dépôt
 
 ```
