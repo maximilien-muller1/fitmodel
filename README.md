@@ -50,7 +50,7 @@ Prérequis : Docker Desktop.
 
 ```bash
 cp .env.example .env              # configuration locale (non versionnée)
-docker compose up -d              # démarre tous les services
+docker compose up -d              # démarre tous les services (le scraper lance une collecte d'environ 15 min)
 docker compose ps                 # vérifie que tout est "healthy"
 ```
 
@@ -60,6 +60,35 @@ docker compose ps                 # vérifie que tout est "healthy"
 | Kibana (optionnel, `docker compose --profile dev up -d`) | http://localhost:5601 |
 | API (à venir, lot 6) | http://localhost:8000/docs |
 | Interface (à venir, lot 8) | http://localhost:8501 |
+
+## Collecte des données
+
+Le service `scraper` démarre avec `docker compose up`. Pour chaque tâche de `SCRAPER_TASKS`, il parcourt la liste des modèles triés par téléchargements (`SCRAPER_MAX_PAGES_PER_TASK` pages de 30 modèles), visite chaque fiche et écrit le résultat dans la collection Mongo `raw`. Un modèle = un document, mis à jour à chaque passage (upsert sur `model_id`) : relancer la collecte ne crée pas de doublon.
+
+```bash
+docker compose logs -f scraper    # suivre la collecte en direct
+docker compose up scraper         # relancer une collecte
+docker exec fitmodel-mongo mongosh fitmodel --quiet --eval 'db.raw.countDocuments()'   # nombre de modèles en base
+```
+
+Sans Docker, depuis le dossier `scraper/` : `uv run scrapy crawl models` (Mongo doit tourner) et `uv run pytest` pour les tests.
+
+Un document de `raw` :
+
+| Champ | Exemple | D'où vient la valeur |
+|---|---|---|
+| `model_id` | `facebook/bart-large-cnn` | URL de la fiche (clé de dédoublonnage) |
+| `task` | `summarization` | tâche de la liste parcourue |
+| `last_modified` | `2024-02-13T18:02:05` | carte de la liste, attribut `datetime` de `<time>` |
+| `downloads` | `1,020,740` | fiche, « Downloads last month » (texte brut) |
+| `likes` | `1.65k` | fiche, bouton des likes (texte brut) |
+| `model_size` | `0.4B params` | fiche, « Model size » (absent pour certains formats) |
+| `tags` | `{license: ["mit"], language: ["en"], library: […], dataset: […], pipeline_tag: […]}` | étiquettes de la fiche |
+| `card_text`, `card_html` | texte et HTML de la model card | bloc `.model-card-content` de la fiche |
+| `list_card_texts` | textes visibles de la carte | page de liste (brut) |
+| `url`, `http_status`, `scraped_at` | | informations sur la collecte |
+
+En fin de collecte, Scrapy affiche ses statistiques, dont nos compteurs `fitmodel/…` : erreurs HTTP par code et champs absents par champ (voir D9 dans [`docs/decisions.md`](docs/decisions.md)).
 
 ## Structure du dépôt
 

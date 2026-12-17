@@ -1,0 +1,52 @@
+"""Réglages Scrapy du projet Fitmodel (lus automatiquement par `scrapy crawl`)."""
+
+import os
+
+# Nom du projet et emplacement des spiders
+BOT_NAME = "fitmodel_scraper"
+SPIDER_MODULES = ["fitmodel_scraper.spiders"]
+
+# --- Politesse envers Hugging Face ---
+# On respecte le robots.txt du site
+ROBOTSTXT_OBEY = True
+# On s'identifie honnêtement, avec un moyen de nous contacter (bonne pratique de scraping)
+USER_AGENT = "fitmodel-bot/0.1 (projet etudiant ESIEE; +https://github.com/maximilien-muller1/fitmodel)"
+# Pause minimale entre deux requêtes vers le même site, en secondes (réglable via .env)
+DOWNLOAD_DELAY = float(os.getenv("DOWNLOAD_DELAY", "2"))
+# Au plus 2 requêtes en parallèle vers Hugging Face
+CONCURRENT_REQUESTS_PER_DOMAIN = 2
+# AutoThrottle ralentit automatiquement si le serveur répond lentement
+AUTOTHROTTLE_ENABLED = True
+AUTOTHROTTLE_START_DELAY = DOWNLOAD_DELAY
+AUTOTHROTTLE_TARGET_CONCURRENCY = 1.0
+
+# --- Robustesse ---
+# Codes HTTP pour lesquels Scrapy réessaie la requête (429 = trop de requêtes, 5xx = erreur serveur)
+RETRY_ENABLED = True
+RETRY_TIMES = 3
+RETRY_HTTP_CODES = [429, 500, 502, 503, 504]
+# Abandonne une requête au bout de 30 s sans réponse
+DOWNLOAD_TIMEOUT = 30
+
+# --- Périmètre de la collecte (réglable via .env) ---
+# Tâches Hugging Face à collecter, séparées par des virgules
+SCRAPER_TASKS = os.getenv(
+    "SCRAPER_TASKS",
+    "text-generation,summarization,feature-extraction,text-classification,question-answering",
+).split(",")
+# Nombre maximum de pages de liste par tâche (30 modèles par page) : 2 pages x 5 tâches ≈ 300 modèles
+SCRAPER_MAX_PAGES_PER_TASK = int(os.getenv("SCRAPER_MAX_PAGES_PER_TASK", "2"))
+
+# --- Stockage ---
+# Le pipeline qui écrit chaque item dans MongoDB (le nombre = l'ordre d'exécution)
+ITEM_PIPELINES = {"fitmodel_scraper.pipelines.MongoRawPipeline": 300}
+# Adresse de MongoDB : localhost depuis le Mac, "mongo" depuis Docker Compose
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+MONGO_DB = os.getenv("MONGO_DB", "fitmodel")
+
+# --- Divers ---
+# Supprime l'avertissement de dépréciation affiché au démarrage
+REQUEST_FINGERPRINTER_IMPLEMENTATION = "2.7"
+# Encodage des exports éventuels (-o fichier.json)
+FEED_EXPORT_ENCODING = "utf-8"
+LOG_LEVEL = "INFO"
