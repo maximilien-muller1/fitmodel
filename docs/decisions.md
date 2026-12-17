@@ -109,4 +109,21 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Justification** : chaque index doit servir une requête réelle. Ici, MongoDB ne fait que trois choses : retrouver un modèle par `model_id` (chaque upsert, d'où l'index, qui interdit aussi les doublons : D4), lire `raw` en entier (nettoyage) et lire `clean` en entier (réindexation). Les recherches et filtres de l'application (tâche, licence, taille, popularité) passent par Elasticsearch. Un index sur `task` ou `downloads` dans Mongo ne serait utilisé par aucune requête et ralentirait chaque écriture.
 - **À revoir si** une requête MongoDB filtrée apparaît (par exemple « fiches scrapées depuis hier » pour un nettoyage incrémental : index sur `scraped_at`).
 
+## D16 – Champs manquants : marqués, jamais inventés (lot 3)
+
+- **Décision** : un champ facultatif (`downloads`, `likes`, `params_billions`, `last_modified`, `description`) absent ou illisible n'est pas écrit dans `clean` ; son nom est ajouté à `missing_fields`. La licence est toujours présente, avec la valeur `unknown` si la fiche n'en déclare pas (et `license` dans `missing_fields`).
+- **Justification** : une valeur par défaut fausserait les résultats : un modèle à « 0 téléchargement » serait classé dernier par popularité, une taille à 0 passerait tous les filtres « moins de 8 milliards ». Un champ absent est simplement ignoré par Elasticsearch dans les tris et les filtres. Pour la licence, « inconnue » est au contraire une information utile à une entreprise : c'est une valeur filtrable.
+- **Suivi** : le nettoyage affiche le nombre de fiches par champ manquant ; un nombre qui explose signale un changement du site (comme les compteurs du spider, D9).
+
+## D17 – Description tirée du HTML de la fiche, sans blocs de code (lot 3)
+
+- **Décision** : `description` est construite à partir de `card_html` : les balises `<pre>` (blocs de code d'exemple), `<script>`, `<style>`, `<svg>` et `<button>` sont retirées, puis le texte est extrait avec un espace entre les blocs. Les restes de Markdown non rendu (```` ``` ````, `##`, `**`, `[texte](lien)`) sont retirés par expressions régulières. À défaut de HTML, on part de `card_text`.
+- **Justification** : dans le HTML, un bloc de code est repérable sans ambiguïté (`<pre>`) ; dans le texte brut, il est mélangé au reste. Le code d'exemple (`from transformers import pipeline`…) est presque identique d'une fiche à l'autre : indexé, il ferait remonter n'importe quel modèle sur des mots comme « import » ou « pipeline ».
+
+## D18 – Le nettoyage, un service Docker séparé et rejouable (lot 3)
+
+- **Décision** : `python -m fitmodel_scraper.clean` relit tout `raw` et remplace chaque document de `clean` (upsert sur `model_id`, écriture par paquets de 500 avec `bulk_write(ordered=False)`). Dans Docker Compose, le service `cleaner` (même image que le scraper) démarre quand le scraper a terminé sans erreur (`service_completed_successfully`).
+- **Justification** : séparer collecte et nettoyage permet de corriger une règle et de la rejouer sur toutes les fiches en quelques secondes, sans re-télécharger Hugging Face (D3). Le remplacement complet (plutôt que `$set`) fait disparaître de `clean` un champ devenu absent. Un document refusé par le schéma de `clean` (D14) n'empêche pas d'écrire les autres, mais il est affiché et le script sort en erreur (code 1).
+- **Alternative écartée** : nettoyer dans un pipeline Scrapy, au moment de la collecte : plus simple, mais toute correction du nettoyage obligerait à re-scraper.
+
 *(À compléter au fil des lots : types du mapping, TTL du cache, stratégie incrémentale…)*

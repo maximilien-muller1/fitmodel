@@ -46,8 +46,8 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 - [ ] `docker compose up` lance tout, sans étape manuelle
 
 ### Lot 3 – Nettoyage des données 🔵 (B)
-- [ ] Licences unifiées, dates en ISO, retrait du Markdown et des blocs de code
-- [ ] Gestion des champs manquants (valeurs par défaut ou marquage)
+- [x] Licences unifiées, dates en ISO, retrait du Markdown et des blocs de code
+- [x] Gestion des champs manquants (valeurs par défaut ou marquage)
 
 ### Lot 4 – Robustesse et incrémental 🔵🟣 (A)
 - [ ] Redis : modèles déjà vus + date de modification → la relance ne télécharge que les nouveautés
