@@ -1,0 +1,25 @@
+[project]
+name = "fitmodel-scraper"
+version = "0.1.0"
+description = "Collecte des fiches de modèles Hugging Face pour Fitmodel"
+requires-python = ">=3.12"
+dependencies = [
+    "scrapy==2.11.2",
+    # Scrapy 2.11.2 (mai 2024) utilise des fonctions internes de w3lib et de Twisted qui ont été
+    # supprimées dans leurs versions récentes : sans ces deux lignes, `scrapy crawl` plante au démarrage.
+    # On les fixe donc aux mêmes versions que le dépôt du cours, qui fonctionnent avec Scrapy 2.11.2.
+    "w3lib==2.3.1",
+    "twisted==25.5.0",
+    "pymongo==4.9.1",
+]
+
+# Dépendances utiles seulement pour développer (tests), pas installées dans l'image Docker
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+# Les tests importent le package fitmodel_scraper qui se trouve dans ce dossier
+pythonpath = ["."]
+testpaths = ["tests"]

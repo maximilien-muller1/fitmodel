@@ -8,20 +8,20 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 ## Semaine du 1er décembre
 
 ### Lot 0 – Mise en place 🟢 (A + B)
-- [ ] Repo GitHub public créé, `main` protégée
-- [ ] `docker compose up` démarre Mongo, Redis, Elasticsearch
-- [ ] README, CONTRIBUTING, ROADMAP, décisions
-- [ ] Tableau GitHub Projects avec un ticket par lot
+- [x] Repo GitHub public créé, `main` protégée
+- [x] `docker compose up` démarre Mongo, Redis, Elasticsearch
+- [x] README, CONTRIBUTING, ROADMAP, décisions
+- [x] Tableau GitHub Projects avec un ticket par lot
 - [x] Thème choisi (pas de validation formelle requise par les profs)
 
 ## Semaine du 8 décembre
 
 ### Lot 1 – Spider Scrapy 🟢 (A)
-- [ ] Spider sur les listes de modèles par tâche, avec pagination
-- [ ] Suivi des liens vers chaque fiche de modèle
-- [ ] Extraction : identifiant, tâche, téléchargements, likes, date de mise à jour, licence, texte de la fiche
-- [ ] Écriture dans Mongo `raw`
-- [ ] Au moins 100 modèles collectés
+- [x] Spider sur les listes de modèles par tâche, avec pagination
+- [x] Suivi des liens vers chaque fiche de modèle
+- [x] Extraction : identifiant, tâche, téléchargements, likes, date de mise à jour, licence, texte de la fiche
+- [x] Écriture dans Mongo `raw`
+- [x] Au moins 100 modèles collectés (≈ 300 avec les réglages par défaut)
 
 ### Lot 2 – MongoDB 🟢 (B)
 - [ ] Collections `raw` et `clean`, schéma documenté

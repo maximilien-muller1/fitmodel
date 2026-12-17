@@ -1,0 +1,5 @@
+# Fichiers du dossier scraper/ à ne pas copier dans l'image Docker
+.venv/
+__pycache__/
+.pytest_cache/
+tests/
