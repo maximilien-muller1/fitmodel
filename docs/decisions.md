@@ -66,4 +66,30 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Décision** : le service `scraper` démarre quand Mongo est prêt (`depends_on: condition: service_healthy`), fait une collecte complète puis s'arrête (`restart: "no"`). Par défaut, 2 pages par tâche, soit environ 300 modèles.
 - **Justification** : `docker compose up` remplit la base sans étape manuelle. Tant que la collecte n'est pas incrémentale (lot 4), chaque lancement re-télécharge tout : on limite donc le volume. Le scraper n'est pas lancé dans la CI (il interrogerait Hugging Face à chaque PR) : la CI vérifie seulement que son image se construit, et les tests du spider tournent sur des pages enregistrées.
 
+## D12 – Mapping explicite de l'index `models` (lot 5)
+
+- **Décision** : chaque champ a un type choisi, et `dynamic: strict` refuse tout champ non déclaré au lieu de laisser Elasticsearch deviner. Le mapping complet, commenté champ par champ, est dans `scripts/reindex.py`.
+
+| Champ | Type | Pourquoi |
+|---|---|---|
+| `model_id`, `author` | `keyword` | valeur exacte : identifiant, filtre par organisation |
+| `name` | `text` + sous-champ `name.keyword` | trouver « bart » dans « bart-large-cnn », trier sur le nom exact |
+| `task`, `license`, `languages`, `libraries`, `datasets` | `keyword` | filtres et compteurs exacts (en `text`, « apache-2.0 » deviendrait « apach » et « 2.0 ») |
+| `downloads` | `long` | trier et booster par popularité (lot 9) ; `long` car un compteur ne fait que grandir |
+| `likes` | `integer` | même usage ; un plafond de 2,1 milliards suffit |
+| `params_billions` | `float` | filtre « moins de 8 milliards de paramètres » |
+| `last_modified` | `date` | filtre « mis à jour en 2026 », tri par fraîcheur |
+| `description` | `text`, analyzer `english` | recherche plein texte (D5) : « summarizing » et « summarization » deviennent `summar` |
+| `url` | `keyword`, `index: false` | seulement affiché, jamais cherché : pas d'index inutile |
+
+- **Réglages** : 1 shard (quelques milliers de documents tiennent dans un seul), 0 réplique (un seul nœud en local ; avec une réplique, le cluster resterait « yellow »).
+- **Vérifié** : un champ inconnu est refusé (`strict_dynamic_mapping_exception`), tout comme « 1.65k » dans `downloads` (`document_parsing_exception`).
+
+## D13 – Réindexation complète depuis Mongo `clean`, sans re-scraper (lot 5)
+
+- **Décision** : `scripts/reindex.py` supprime l'index, le recrée avec le mapping et y recopie tous les documents de `clean` par paquets (API bulk). `_id` = `model_id`, donc relancer le script ne crée pas de doublon. Les documents refusés sont listés et le script se termine en erreur (code 1).
+- **Justification** : Mongo est la référence ; Elasticsearch n'en est qu'une copie cherchable, qu'on peut jeter et reconstruire (par exemple après un changement de mapping).
+- **Limite connue** : pendant la reconstruction (quelques secondes), la recherche ne renvoie rien. Amélioration possible : construire le nouvel index à côté (`models_v2`), puis faire pointer d'un coup l'alias `models` vers lui, sans coupure.
+- **Dépendances** : déclarées en tête du script (format standard des scripts Python, lu par `uv run`) : pas de projet à installer pour un seul fichier.
+
 *(À compléter au fil des lots : types du mapping, TTL du cache, stratégie incrémentale…)*

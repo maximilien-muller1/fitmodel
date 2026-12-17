@@ -29,6 +29,13 @@ jobs:
         run: docker compose up -d --wait mongo redis elasticsearch   # --wait : échoue si un service n'est pas "healthy"
       - name: Vérifier Elasticsearch
         run: curl -fsS http://localhost:9200
+      - uses: astral-sh/setup-uv@v5        # uv, pour lancer le script de réindexation
+      - name: Réindexation de test (5 documents d'exemple dans clean)
+        run: |
+          docker exec -i fitmodel-mongo mongoimport --db fitmodel --collection clean --jsonArray < scripts/exemples_clean.json
+          uv run scripts/reindex.py                                               # échoue si un document est refusé
+          curl -fsS http://localhost:9200/models/_count | grep -q '"count":5'     # les 5 documents sont dans l'index
+          curl -fsS "http://localhost:9200/models/_search?q=description:summarizing" | grep -q bart-large-cnn   # analyzer anglais
       - name: Arrêter
         if: always()
         run: docker compose down -v
