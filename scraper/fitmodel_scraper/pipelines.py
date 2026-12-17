@@ -1,6 +1,6 @@
 """Pipelines : ce que Scrapy fait de chaque item extrait par le spider."""
 
-from pymongo import MongoClient
+from fitmodel_scraper.storage import RAW, get_database, prepare_database
 
 
 class MongoRawPipeline:
@@ -17,11 +17,10 @@ class MongoRawPipeline:
         return cls(crawler.settings.get("MONGO_URI"), crawler.settings.get("MONGO_DB"))
 
     def open_spider(self, spider):
-        # Au démarrage du spider : connexion à MongoDB
-        self.client = MongoClient(self.mongo_uri)
-        self.collection = self.client[self.mongo_db]["raw"]
-        # Index unique sur model_id : MongoDB refusera tout doublon
-        self.collection.create_index("model_id", unique=True)
+        # Au démarrage du spider : connexion à MongoDB, puis collections, schémas et index (storage.py)
+        self.client, db = get_database(self.mongo_uri, self.mongo_db)
+        prepare_database(db)
+        self.collection = db[RAW]
 
     def close_spider(self, spider):
         # À la fin du spider : on ferme proprement la connexion
