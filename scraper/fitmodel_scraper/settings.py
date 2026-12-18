@@ -50,6 +50,11 @@ MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
 MONGO_DB = os.getenv("MONGO_DB", "fitmodel")
 # Adresse de Redis, qui garde la date de mise à jour des modèles déjà collectés (collecte incrémentale, lot 4)
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+# Alerte « le site a probablement changé » en fin de collecte : quand plus de la moitié des fiches n'ont pas
+# un champ (manques normaux mesurés sur 300 fiches : taille 30 %, licence 21 %, texte 4 %, autres 0 %),
+# à condition d'avoir lu au moins 20 fiches (en dessous, la proportion ne veut rien dire)
+SCRAPER_ALERT_MISSING_SHARE = 0.5
+SCRAPER_ALERT_MIN_PAGES = 20
 # Collecte incrémentale : "true" saute les fiches inchangées ; "false" retélécharge tout
 # (utile après l'ajout d'un champ au spider, qu'il faut alors relire sur toutes les fiches)
 SCRAPER_INCREMENTAL = os.getenv("SCRAPER_INCREMENTAL", "true")

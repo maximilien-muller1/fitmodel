@@ -50,6 +50,9 @@ class ModelsSpider(scrapy.Spider):
         if not cards:
             self.logger.warning("Aucune carte trouvée : tâche=%s page=%s", task, page)
             self.crawler.stats.inc_value("fitmodel/empty_list_page")
+            if page == 0:
+                # Une PREMIÈRE page sans carte n'est jamais normale : alerte en fin de collecte (closed)
+                self.crawler.stats.inc_value("fitmodel/empty_first_list_page")
             return
         # Ce que chaque carte nous apprend, avant même d'ouvrir la fiche
         listed = []
@@ -98,6 +101,8 @@ class ModelsSpider(scrapy.Spider):
             )
 
     def parse_model(self, response, task, list_card_texts, last_modified=None):
+        # Nombre de fiches lues : sert à calculer la part de fiches sans tel ou tel champ (closed)
+        self.crawler.stats.inc_value("fitmodel/model_pages")
         # Identifiant du modèle à partir de l'URL : /facebook/bart-large-cnn -> facebook/bart-large-cnn
         model_id = urlparse(response.url).path.strip("/")
         # Étiquettes de la fiche, lues dans l'URL des liens (?language=en, ?library=transformers…)
@@ -164,6 +169,28 @@ class ModelsSpider(scrapy.Spider):
             "http_status": response.status,
             "scraped_at": datetime.now(UTC).isoformat(),
         }
+
+    def closed(self, reason):
+        # Appelée par Scrapy à la fin de la collecte : les fiches lues ressemblent-elles à d'habitude ?
+        # Sinon, le site a probablement changé de structure : on le dit clairement (ERROR + compteur).
+        stats = self.crawler.stats
+        alerts = []
+        if stats.get_value("fitmodel/empty_first_list_page"):
+            alerts.append("une première page de liste ne contient aucune carte de modèle")
+        if stats.get_value("fitmodel/dropped/empty_page"):
+            alerts.append(f"{stats.get_value('fitmodel/dropped/empty_page')} fiche(s) vide(s) écartée(s)")
+        # Part de fiches sans un champ donné, seulement sur assez de fiches pour que ce soit significatif
+        # (une collecte incrémentale peut ne relire que 2 ou 3 fiches)
+        pages = stats.get_value("fitmodel/model_pages", 0)
+        if pages >= self.settings.getint("SCRAPER_ALERT_MIN_PAGES"):
+            limit = self.settings.getfloat("SCRAPER_ALERT_MISSING_SHARE")
+            for key, missing in sorted(stats.get_stats().items()):
+                if key.startswith("fitmodel/missing_field/") and missing / pages > limit:
+                    field = key.removeprefix("fitmodel/missing_field/")
+                    alerts.append(f"{missing}/{pages} fiches sans {field}")
+        for alert in alerts:
+            self.logger.error("Le site a probablement changé de structure : %s", alert)
+            stats.inc_value("fitmodel/alert")
 
     def on_error(self, failure):
         # Appelée par Scrapy quand une requête échoue : page introuvable (404), 429 toujours là après les
