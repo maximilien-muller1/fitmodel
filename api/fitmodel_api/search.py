@@ -21,6 +21,9 @@ FACET_SIZE = 20
 
 # Champs cherchés par le texte libre : le nom du modèle compte 3 fois plus que la description
 TEXT_FIELDS = ["name^3", "description"]
+# Tolérance aux fautes de frappe (lot 9) : aucune faute permise sous 5 lettres, 1 de 5 à 7 lettres, 2 au-delà.
+# Sous 5 lettres, une faute change souvent de modèle : "bart" ne doit pas trouver "bert" (D28)
+FUZZINESS = "AUTO:5,8"
 
 # Tris proposés. "relevance" = score de pertinence d'Elasticsearch (BM25) ; les autres trient sur un champ,
 # en mettant à la fin les modèles où ce champ est absent (missing_fields du nettoyage)
@@ -53,8 +56,18 @@ def text_query(q: str | None) -> dict:
     """Recherche plein texte, ou tous les documents si aucun texte n'est donné."""
     if not q or not q.strip():
         return {"match_all": {}}
-    # best_fields : le score vient du champ qui correspond le mieux (nom ou description)
-    return {"multi_match": {"query": q.strip(), "fields": TEXT_FIELDS, "type": "best_fields"}}
+    # best_fields : le score vient du champ qui correspond le mieux (nom ou description).
+    # fuzziness : un mot mal tapé trouve quand même le bon ("sumarization" -> "summarization") ;
+    # prefix_length 1 : la première lettre doit être juste (moins de faux positifs, recherche plus rapide)
+    return {
+        "multi_match": {
+            "query": q.strip(),
+            "fields": TEXT_FIELDS,
+            "type": "best_fields",
+            "fuzziness": FUZZINESS,
+            "prefix_length": 1,
+        }
+    }
 
 
 def facet_filters(params: SearchParams) -> dict[str, dict]:
