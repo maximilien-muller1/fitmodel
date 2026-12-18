@@ -43,6 +43,8 @@ ITEM_PIPELINES = {"fitmodel_scraper.pipelines.MongoRawPipeline": 300}
 # Adresse de MongoDB : localhost depuis le Mac, "mongo" depuis Docker Compose
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
 MONGO_DB = os.getenv("MONGO_DB", "fitmodel")
+# Adresse de Redis, qui garde la date de mise à jour des modèles déjà collectés (collecte incrémentale, lot 4)
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
 # --- Divers ---
 # Supprime l'avertissement de dépréciation affiché au démarrage
