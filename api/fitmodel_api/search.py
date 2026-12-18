@@ -235,3 +235,38 @@ def format_suggestions(es_response: dict) -> list[dict]:
     return [
         {field: hit["_source"].get(field) for field in SUGGEST_RESULT_FIELDS} for hit in es_response["hits"]["hits"]
     ]
+
+
+# --- Modèles similaires (lot 9) ---
+
+SIMILAR_RESULT_FIELDS = ("model_id", "name", "task", "license", "downloads", "url")
+
+
+def build_similar_body(index: str, model_id: str, size: int) -> dict:
+    """Modèles dont le nom et la description ressemblent le plus à ceux de `model_id` (more_like_this).
+
+    Elasticsearch choisit les mots les plus caractéristiques de la fiche de départ (fréquents dans cette fiche,
+    rares dans l'index) et cherche les fiches qui en contiennent le plus. La fiche de départ est exclue.
+    """
+    return {
+        "size": size,
+        "_source": list(SIMILAR_RESULT_FIELDS),
+        "query": {
+            "more_like_this": {
+                "fields": ["name", "description"],
+                "like": [{"_index": index, "_id": model_id}],
+                "min_term_freq": 1,  # un mot de la fiche de départ compte même s'il n'y apparaît qu'une fois…
+                "min_doc_freq": 2,  # … s'il apparaît dans au moins 2 fiches (sinon il ne rapproche de rien)
+                "max_query_terms": 25,  # les 25 mots les plus caractéristiques, au plus
+                "minimum_should_match": "30%",  # un résultat doit en partager au moins 30 %
+            }
+        },
+    }
+
+
+def format_similar(es_response: dict) -> list[dict]:
+    """Réponse d'Elasticsearch -> liste de modèles similaires, avec leur score de ressemblance."""
+    return [
+        {**{field: hit["_source"].get(field) for field in SIMILAR_RESULT_FIELDS}, "score": hit.get("_score")}
+        for hit in es_response["hits"]["hits"]
+    ]
