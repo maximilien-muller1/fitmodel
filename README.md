@@ -58,7 +58,7 @@ docker compose ps                 # vérifie que tout est "healthy"
 |---|---|
 | Elasticsearch | http://localhost:9200 |
 | Kibana (optionnel, `docker compose --profile dev up -d`) | http://localhost:5601 |
-| API (à venir, lot 6) | http://localhost:8000/docs |
+| API (documentation interactive) | http://localhost:8000/docs |
 | Interface (à venir, lot 8) | http://localhost:8501 |
 
 ## Collecte des données
@@ -133,6 +133,36 @@ Format attendu d'un document `clean` (proposition, à valider avec les lots 2 et
 | `last_modified` | date ISO | `2024-02-13T18:02:05Z` |
 | `description` | texte de la fiche, sans Markdown ni code | |
 | `url` | texte | `https://huggingface.co/facebook/bart-large-cnn` |
+
+## API de recherche (FastAPI)
+
+Le service `api` démarre avec `docker compose up` et cherche dans l'index Elasticsearch `models` (à remplir avec `uv run scripts/reindex.py`). Code : [`api/fitmodel_api/`](api/fitmodel_api/) (`search.py` construit la requête Elasticsearch, `main.py` définit les routes). La documentation interactive, générée par FastAPI, permet d'essayer chaque route : http://localhost:8000/docs.
+
+| Route | Rôle |
+|---|---|
+| `GET /search` | recherche plein texte + filtres + tri + pagination, avec compteurs par filtre et surlignage |
+| `GET /health` | état de l'API et nombre de documents dans l'index (503 si l'index est absent ou si Elasticsearch ne répond pas) |
+
+Paramètres de `/search` (tous facultatifs) :
+
+| Paramètre | Exemple | Effet |
+|---|---|---|
+| `q` | `summarize news` | texte cherché dans le nom (poids ×3) et la description (analyzer anglais) |
+| `task`, `license`, `language`, `library`, `author` | `license=mit&license=apache-2.0` | filtres exacts ; plusieurs valeurs d'un filtre = OU, filtres différents = ET |
+| `max_params` | `8` | taille maximum en milliards de paramètres (les tailles inconnues sont exclues) |
+| `updated_after` | `2025-01-01` | modèles mis à jour depuis cette date |
+| `sort` | `relevance` (défaut), `downloads`, `likes`, `last_modified` | ordre des résultats |
+| `page`, `size` | `page=2&size=20` | pagination (50 résultats par page au maximum) |
+
+```bash
+curl -s "localhost:8000/search?q=summarizing"                                        # recherche plein texte
+curl -s "localhost:8000/search?task=text-generation&license=apache-2.0&max_params=8&sort=downloads"   # filtres + tri
+curl -s localhost:8000/health
+```
+
+La réponse contient `total`, les `results` de la page (avec `highlight` : nom et extraits de la description, mots trouvés entourés de `<mark>`) et `facets` : pour chaque filtre, les valeurs et leur nombre de modèles. Le compteur d'un filtre ignore ses propres valeurs choisies (facettes « disjonctives », D20) : avec `license=mit`, le compteur des licences continue d'afficher `apache-2.0 (35)` pour pouvoir l'ajouter.
+
+Tests (dans `api/`) : `uv run pytest` (20 tests sans Elasticsearch, 10 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
 
 ## Choix techniques
 

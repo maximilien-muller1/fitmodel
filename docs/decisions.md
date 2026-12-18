@@ -92,4 +92,26 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Limite connue** : pendant la reconstruction (quelques secondes), la recherche ne renvoie rien. Amélioration possible : construire le nouvel index à côté (`models_v2`), puis faire pointer d'un coup l'alias `models` vers lui, sans coupure.
 - **Dépendances** : déclarées en tête du script (format standard des scripts Python, lu par `uv run`) : pas de projet à installer pour un seul fichier.
 
+## D19 – L'API cherche dans Elasticsearch seulement (lot 6)
+
+> Numérotation : D14 à D18 sont réservées aux lots 2 et 3 (PR #19 et #20), en attente de fusion.
+
+- **Décision** : `/search` n'interroge qu'Elasticsearch ; MongoDB n'est pas lu par l'API. La requête est construite par des fonctions pures (`api/fitmodel_api/search.py`), testées sans Elasticsearch ; `main.py` ne fait que valider les paramètres, appeler Elasticsearch et gérer les erreurs.
+- **Justification** : Elasticsearch fait tout ce dont la recherche a besoin en une requête (score de pertinence, filtres, compteurs, surlignage) ; Mongo reste la référence d'où l'index est reconstruit (D13). Séparer construction de la requête et appel réseau rend chaque règle testable en une ligne.
+- **Validation par FastAPI** : types et bornes déclarés dans la signature de la route (`size` ≤ 50, `page` ≥ 1, `sort` parmi 4 valeurs, `updated_after` une date…) : un paramètre invalide est refusé (422) avant d'interroger Elasticsearch, et la documentation `/docs` est générée à partir de ces mêmes déclarations. Pagination limitée aux 10 000 premiers résultats (`index.max_result_window` d'Elasticsearch).
+- **Erreurs** : index absent ou Elasticsearch injoignable → 503 avec un message qui dit quoi faire, au lieu d'une erreur 500.
+
+## D20 – Compteurs à facettes « disjonctives » avec `post_filter` (lot 6)
+
+- **Contexte** : si les filtres s'appliquaient aussi aux compteurs, choisir `license=mit` ferait disparaître toutes les autres licences du compteur : impossible d'ajouter `apache-2.0` au filtre sans d'abord retirer `mit`.
+- **Décision** : le texte et les filtres de plage vont dans `query` (ils s'appliquent à tout) ; les filtres à facettes (tâche, licence, langue, librairie, organisation) vont dans `post_filter` (appliqué aux résultats après le calcul des agrégations). Chaque compteur est une agrégation `filter` qui applique les filtres de toutes les **autres** facettes, puis `terms` sur son champ.
+- **Résultat** : avec `license=mit&task=summarization`, le compteur des licences compte les modèles de résumé (toutes licences), celui des tâches compte les modèles sous licence mit (toutes tâches). C'est le comportement des sites de e-commerce (filtres de marque, de taille…).
+- **Plusieurs valeurs d'un filtre = OU** (`terms`), **filtres différents = ET** (`bool.filter`) : « mit ou apache-2.0, et de résumé ».
+
+## D21 – Pertinence : nom ×3, tri par champ avec les valeurs absentes à la fin (lot 6)
+
+- **Décision** : `multi_match` de type `best_fields` sur `name^3` et `description` ; tris possibles par pertinence (défaut), téléchargements, likes ou date de mise à jour, avec `missing: _last`.
+- **Justification** : un mot présent dans le nom du modèle (« bart », « summarization ») est un signal bien plus fort qu'une mention dans une longue fiche. Les modèles dont un champ est absent (D16) restent visibles, mais après les autres. Le boost de popularité dans le score (`function_score`), l'autocomplétion et la tolérance aux fautes de frappe viennent au lot 9.
+- **Filtre de taille** : `max_params` exclut les modèles de taille inconnue, car on ne peut pas garantir qu'ils tiennent sur l'infrastructure demandée.
+
 *(À compléter au fil des lots : types du mapping, TTL du cache, stratégie incrémentale…)*
