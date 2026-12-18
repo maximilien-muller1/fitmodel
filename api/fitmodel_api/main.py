@@ -1,4 +1,4 @@
-"""API FastAPI de Fitmodel : recherche dans l'index Elasticsearch `models` (lot 6).
+"""API FastAPI de Fitmodel : recherche dans l'index Elasticsearch `models` (lot 6), avec Redis (lot 7).
 
 Lancement : `uv run uvicorn fitmodel_api.main:app --reload` (dossier api/), ou le service `api` de Docker Compose.
 Documentation interactive générée par FastAPI : http://localhost:8000/docs
@@ -11,14 +11,19 @@ from typing import Annotated
 
 from elasticsearch import ApiError, Elasticsearch, NotFoundError
 from elasticsearch import ConnectionError as ESConnectionError
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel
 
+from fitmodel_api.redis_store import SearchCache, cache_key, connect_redis
 from fitmodel_api.search import MAX_RESULT_WINDOW, SearchParams, build_search_body, format_response
 
 # Adresse d'Elasticsearch : localhost hors Docker, "elasticsearch" (nom du service) depuis Docker Compose
 ES_URL = os.getenv("ES_URL", "http://localhost:9200")
 ES_INDEX = os.getenv("ES_INDEX", "models")
+# Adresse de Redis (lot 7) : localhost hors Docker, "redis" depuis Docker Compose
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+# Durée de vie d'une recherche en cache, en secondes : 10 minutes (justification : D25)
+SEARCH_CACHE_TTL_SECONDS = int(os.getenv("SEARCH_CACHE_TTL_SECONDS", "600"))
 
 app = FastAPI(
     title="Fitmodel API",
@@ -38,6 +43,17 @@ def get_es() -> Elasticsearch:
 def get_index() -> str:
     """Nom de l'index cherché (remplacé par un index de test dans les tests d'intégration)."""
     return ES_INDEX
+
+
+# Un seul client Redis pour toute l'application ; il ne se connecte qu'à la première commande,
+# donc l'API démarre même si Redis n'est pas encore là
+_redis = connect_redis(REDIS_URL)
+_cache = SearchCache(_redis, ttl=SEARCH_CACHE_TTL_SECONDS)
+
+
+def get_cache() -> SearchCache:
+    """Cache des recherches (dépendance FastAPI : remplacé par un cache sur un faux Redis dans les tests)."""
+    return _cache
 
 
 # --- Format des réponses (affiché dans /docs) ---
@@ -104,6 +120,8 @@ def health(es: Annotated[Elasticsearch, Depends(get_es)], index: Annotated[str, 
 def search(
     es: Annotated[Elasticsearch, Depends(get_es)],
     index: Annotated[str, Depends(get_index)],
+    cache: Annotated[SearchCache, Depends(get_cache)],
+    http_response: Response,  # la réponse HTTP envoyée, pour y ajouter l'en-tête X-Cache
     q: Annotated[str | None, Query(max_length=200, description="Texte libre, cherché dans le nom et la description")] = None,
     task: Annotated[list[str], Query(description="Tâche(s), ex : summarization")] = [],  # noqa: B006
     license: Annotated[list[str], Query(description="Licence(s), ex : apache-2.0, mit, unknown")] = [],  # noqa: B006
@@ -132,10 +150,20 @@ def search(
         page=page,
         size=size,
     )
+    # Cache (lot 7) : une recherche déjà faite il y a moins de SEARCH_CACHE_TTL_SECONDS secondes est relue
+    # dans Redis, sans interroger Elasticsearch. L'en-tête X-Cache dit d'où vient la réponse.
+    key = cache_key(params)
+    cached = cache.get(key)
+    if cached is not None:
+        http_response.headers["X-Cache"] = "HIT"
+        return cached
     try:
         response = es.search(index=index, **build_search_body(params))
     except NotFoundError:
         raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
     except ESConnectionError:
         raise HTTPException(503, "Elasticsearch ne répond pas") from None
-    return format_response(response.body, params)
+    result = format_response(response.body, params)
+    cache.set(key, result)
+    http_response.headers["X-Cache"] = "MISS"
+    return result
