@@ -162,7 +162,21 @@ curl -s localhost:8000/health
 
 La réponse contient `total`, les `results` de la page (avec `highlight` : nom et extraits de la description, mots trouvés entourés de `<mark>`) et `facets` : pour chaque filtre, les valeurs et leur nombre de modèles. Le compteur d'un filtre ignore ses propres valeurs choisies (facettes « disjonctives », D20) : avec `license=mit`, le compteur des licences continue d'afficher `apache-2.0 (35)` pour pouvoir l'ajouter.
 
-Tests (dans `api/`) : `uv run pytest` (20 tests sans Elasticsearch, 10 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
+Tests (dans `api/`) : `uv run pytest` (30 tests sans Elasticsearch, dont 10 sur le cache et la limite de requêtes avec un faux Redis en mémoire ; 10 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
+
+### Cache et limite de requêtes (Redis)
+
+L'API garde chaque réponse de `/search` dans Redis pendant 10 minutes : la même recherche est ensuite servie sans interroger Elasticsearch (essai sur 300 modèles : 15,9 ms, puis 2,3 ms). L'en-tête `X-Cache` dit d'où vient la réponse : `MISS` pour Elasticsearch, `HIT` pour le cache. La clé ignore l'ordre des valeurs d'un filtre et les majuscules du texte. `uv run scripts/reindex.py` vide ce cache, qui décrit l'ancien index.
+
+Au-delà de 60 recherches par minute depuis la même adresse IP, l'API répond `429 Too Many Requests`, avec l'en-tête `Retry-After`.
+
+```bash
+curl -s -o /dev/null -D - "localhost:8000/search?q=summarizing" | grep -i x-cache   # MISS, puis HIT la 2e fois
+docker exec fitmodel-redis redis-cli --scan --pattern 'fitmodel:search:*'          # recherches en cache
+docker compose stop redis                                                          # l'API répond toujours, sans cache
+```
+
+Si Redis ne répond pas, la recherche continue sans cache et sans limite (D25, D26). Réglages : `SEARCH_CACHE_TTL_SECONDS` et `RATE_LIMIT_PER_MINUTE` dans `.env`.
 
 ## Choix techniques
 

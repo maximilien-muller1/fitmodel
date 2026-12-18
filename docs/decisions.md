@@ -114,4 +114,19 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Justification** : un mot présent dans le nom du modèle (« bart », « summarization ») est un signal bien plus fort qu'une mention dans une longue fiche. Les modèles dont un champ est absent (D16) restent visibles, mais après les autres. Le boost de popularité dans le score (`function_score`), l'autocomplétion et la tolérance aux fautes de frappe viennent au lot 9.
 - **Filtre de taille** : `max_params` exclut les modèles de taille inconnue, car on ne peut pas garantir qu'ils tiennent sur l'infrastructure demandée.
 
-*(À compléter au fil des lots : types du mapping, TTL du cache, stratégie incrémentale…)*
+## D25 – Cache des recherches dans Redis pendant 10 minutes (lot 7)
+
+- **Décision** : chaque réponse de `/search` est gardée dans Redis (`SET` avec `EX`) sous la clé `fitmodel:search:<empreinte SHA-256 des paramètres normalisés>`. L'en-tête `X-Cache` (`HIT` ou `MISS`) rend le cache visible. `reindex.py` efface ces clés (parcourues avec `SCAN`, qui ne bloque pas Redis) après avoir reconstruit l'index.
+- **Pourquoi 10 minutes** : l'index ne change qu'à une réindexation, qui vide le cache. Le TTL borne donc seulement la mémoire, et le cas où la réindexation n'a pas pu joindre Redis. 10 minutes couvrent les recherches répétées d'une démo ou de quelqu'un qui pagine, sans garder longtemps des réponses peu demandées.
+- **Normalisation de la clé** : le texte est mis en minuscules (l'analyzer le fait aussi, donc « BART » et « bart » donnent les mêmes résultats) et les valeurs d'un filtre sont triées. Les filtres gardent leur casse : ce sont des `keyword`, « MIT » n'est pas « mit ».
+- **Si Redis tombe** : la recherche continue sans cache, Elasticsearch répond seul, et l'erreur est journalisée. Testé : Redis arrêté, l'API répond toujours 200.
+- **Mesure** : sur l'index des 300 modèles, 15,9 ms sans cache et 2,3 ms avec.
+
+## D26 – Au plus 60 recherches par minute et par adresse IP (lot 7)
+
+- **Décision** : une fenêtre fixe d'une minute, avec un compteur Redis par adresse et par minute (`INCR`, puis `EXPIRE` 60 s, envoyés ensemble dans un pipeline). Au-delà de `RATE_LIMIT_PER_MINUTE` (60), erreur 429 avec l'en-tête `Retry-After` (secondes avant la minute suivante).
+- **Justification** : protéger Elasticsearch d'un script qui enchaînerait les requêtes. 60 par minute laisse une personne chercher et paginer sans jamais être bloquée. La fenêtre fixe est la méthode la plus simple : un seul compteur par minute.
+- **Si Redis tombe** : pas de limite ; on préfère servir les recherches plutôt que tout refuser.
+- **Limites connues** : jusqu'à 2 × 60 requêtes passent à cheval sur deux minutes (une fenêtre glissante corrigerait cela) ; derrière un proxy, ou depuis la machine qui fait tourner Docker, toutes les requêtes arrivent de la même adresse (il faudrait lire l'en-tête `X-Forwarded-For`).
+
+*(À compléter au fil des lots : fonctionnalités avancées d'Elasticsearch…)*

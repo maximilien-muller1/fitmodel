@@ -55,8 +55,8 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 - [ ] Détection d'un changement de structure du site : compteurs d'erreurs et logs, aucun document vide inséré
 
 ### Lot 7 – Redis côté API 🔵 (A)
-- [ ] Cache des recherches avec TTL justifié
-- [ ] Rate limiting de l'API
+- [x] Cache des recherches avec TTL justifié
+- [x] Rate limiting de l'API
 
 ### Lot 8 – Interface web 🟢🔵 (B)
 - [ ] Barre de recherche, résultats, filtres avec compteurs, surlignage
