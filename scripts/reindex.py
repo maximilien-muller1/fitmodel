@@ -3,13 +3,14 @@
 # dependencies = [
 #     "elasticsearch==8.15.1",
 #     "pymongo==4.9.1",
+#     "redis==5.0.8",
 # ]
 # ///
 """Index Elasticsearch `models` : son mapping (le type de chaque champ) et sa reconstruction depuis Mongo.
 
 Le script supprime l'index, le recrée avec le mapping ci-dessous, puis y recopie tous les documents de la
 collection Mongo `clean`. Aucune requête vers Hugging Face : on peut reconstruire l'index à tout moment,
-sans re-scraper.
+sans re-scraper. Il vide ensuite le cache des recherches de l'API (Redis, lot 7), qui décrit l'ancien index.
 
 Lancement depuis la racine du dépôt : `uv run scripts/reindex.py`
 (uv lit les dépendances déclarées en haut de ce fichier et les installe tout seul)
@@ -18,6 +19,7 @@ Lancement depuis la racine du dépôt : `uv run scripts/reindex.py`
 import os
 import sys
 
+import redis
 from elasticsearch import Elasticsearch, helpers
 from pymongo import MongoClient
 
@@ -26,6 +28,9 @@ MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
 MONGO_DB = os.getenv("MONGO_DB", "fitmodel")
 ES_URL = os.getenv("ES_URL", "http://localhost:9200")
 ES_INDEX = os.getenv("ES_INDEX", "models")
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+# Préfixe des recherches mises en cache par l'API (le même que dans api/fitmodel_api/redis_store.py)
+SEARCH_CACHE_PREFIX = "fitmodel:search:"
 
 # --- Réglages de l'index ---
 SETTINGS = {
@@ -92,6 +97,22 @@ def index_actions(clean_docs):
         yield {"_index": ES_INDEX, "_id": doc["model_id"], "_source": to_es_document(doc)}
 
 
+def clear_search_cache(client):
+    """Efface les recherches mises en cache par l'API : elles décrivent l'ancien index (lot 7).
+
+    Renvoie le nombre de recherches effacées, ou None si Redis ne répond pas : dans ce cas, le cache
+    expirera de lui-même (SEARCH_CACHE_TTL_SECONDS, 10 minutes au plus).
+    """
+    try:
+        # SCAN parcourt les clés par petits paquets sans bloquer Redis, contrairement à KEYS
+        keys = list(client.scan_iter(match=SEARCH_CACHE_PREFIX + "*"))
+        if keys:
+            client.delete(*keys)
+        return len(keys)
+    except redis.RedisError:
+        return None
+
+
 def main():
     es = Elasticsearch(ES_URL)
     mongo = MongoClient(MONGO_URI)
@@ -114,6 +135,13 @@ def main():
     for error in errors[:5]:
         print("  refusé :", error)
     mongo.close()
+
+    # 4) Les recherches gardées en cache par l'API décrivent l'ancien index : on les efface
+    cleared = clear_search_cache(redis.Redis.from_url(REDIS_URL, socket_connect_timeout=2, socket_timeout=2))
+    if cleared is None:
+        print("Redis injoignable : le cache des recherches expirera de lui-même (10 minutes au plus)")
+    else:
+        print(f"{cleared} recherche(s) effacée(s) du cache de l'API")
     # Code de sortie 1 s'il y a eu des refus : la CI (ou Docker Compose) voit que la réindexation a échoué
     return 1 if errors else 0
 
