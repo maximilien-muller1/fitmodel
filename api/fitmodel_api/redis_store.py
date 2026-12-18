@@ -7,6 +7,7 @@ et sans limite (on préfère une API un peu plus lente à une API en panne). Cha
 import hashlib
 import json
 import logging
+import time
 
 import redis
 
@@ -65,3 +66,33 @@ class SearchCache:
             self.client.set(key, json.dumps(response), ex=self.ttl)
         except redis.RedisError as error:
             logger.warning("Cache Redis indisponible (%s) : réponse non mise en cache", error)
+
+
+class RateLimiter:
+    """Au plus `per_minute` recherches par minute et par adresse IP (fenêtre fixe d'une minute).
+
+    Un compteur Redis par adresse et par minute : `fitmodel:ratelimit:<ip>:<numéro de la minute>`.
+    INCR l'augmente de 1 (et le crée à 1 s'il n'existe pas) ; EXPIRE l'efface au bout d'une minute.
+    """
+
+    def __init__(self, client, per_minute):
+        self.client = client
+        self.per_minute = per_minute
+
+    def hit(self, client_id):
+        """Compte une requête de `client_id`. Renvoie (requête acceptée ?, secondes avant la minute suivante)."""
+        now = time.time()
+        minute = int(now // 60)  # numéro de la minute en cours depuis 1970 : change toutes les 60 secondes
+        retry_after = 60 - int(now % 60)
+        key = f"{RATE_LIMIT_PREFIX}{client_id}:{minute}"
+        try:
+            # pipeline : INCR et EXPIRE partent ensemble, en un seul aller-retour vers Redis
+            pipe = self.client.pipeline()
+            pipe.incr(key)
+            pipe.expire(key, 60)
+            count, _ = pipe.execute()
+        except redis.RedisError as error:
+            # Sans Redis, pas de limite : on préfère servir la recherche plutôt que la refuser
+            logger.warning("Limite de requêtes indisponible (%s) : requête acceptée", error)
+            return True, 0
+        return count <= self.per_minute, retry_after

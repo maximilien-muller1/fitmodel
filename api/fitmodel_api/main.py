@@ -11,10 +11,10 @@ from typing import Annotated
 
 from elasticsearch import ApiError, Elasticsearch, NotFoundError
 from elasticsearch import ConnectionError as ESConnectionError
-from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
-from fitmodel_api.redis_store import SearchCache, cache_key, connect_redis
+from fitmodel_api.redis_store import RateLimiter, SearchCache, cache_key, connect_redis
 from fitmodel_api.search import MAX_RESULT_WINDOW, SearchParams, build_search_body, format_response
 
 # Adresse d'Elasticsearch : localhost hors Docker, "elasticsearch" (nom du service) depuis Docker Compose
@@ -24,6 +24,8 @@ ES_INDEX = os.getenv("ES_INDEX", "models")
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 # Durée de vie d'une recherche en cache, en secondes : 10 minutes (justification : D25)
 SEARCH_CACHE_TTL_SECONDS = int(os.getenv("SEARCH_CACHE_TTL_SECONDS", "600"))
+# Nombre maximum de recherches par minute et par adresse IP (justification : D26)
+RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))
 
 app = FastAPI(
     title="Fitmodel API",
@@ -49,11 +51,17 @@ def get_index() -> str:
 # donc l'API démarre même si Redis n'est pas encore là
 _redis = connect_redis(REDIS_URL)
 _cache = SearchCache(_redis, ttl=SEARCH_CACHE_TTL_SECONDS)
+_limiter = RateLimiter(_redis, per_minute=RATE_LIMIT_PER_MINUTE)
 
 
 def get_cache() -> SearchCache:
     """Cache des recherches (dépendance FastAPI : remplacé par un cache sur un faux Redis dans les tests)."""
     return _cache
+
+
+def get_limiter() -> RateLimiter:
+    """Limite de requêtes par adresse IP (remplacée par une limite sur un faux Redis dans les tests)."""
+    return _limiter
 
 
 # --- Format des réponses (affiché dans /docs) ---
@@ -121,6 +129,8 @@ def search(
     es: Annotated[Elasticsearch, Depends(get_es)],
     index: Annotated[str, Depends(get_index)],
     cache: Annotated[SearchCache, Depends(get_cache)],
+    limiter: Annotated[RateLimiter, Depends(get_limiter)],
+    request: Request,  # la requête HTTP reçue, pour connaître l'adresse IP du client
     http_response: Response,  # la réponse HTTP envoyée, pour y ajouter l'en-tête X-Cache
     q: Annotated[str | None, Query(max_length=200, description="Texte libre, cherché dans le nom et la description")] = None,
     task: Annotated[list[str], Query(description="Tâche(s), ex : summarization")] = [],  # noqa: B006
@@ -139,6 +149,13 @@ def search(
     Plusieurs valeurs d'un même filtre se combinent en OU (`license=mit&license=apache-2.0`),
     des filtres différents en ET (`license=mit&task=summarization`).
     """
+    # Limite de requêtes (lot 7) : au-delà de RATE_LIMIT_PER_MINUTE recherches dans la minute, erreur 429 ;
+    # l'en-tête Retry-After dit dans combien de secondes réessayer
+    allowed, retry_after = limiter.hit(request.client.host if request.client else "inconnu")
+    if not allowed:
+        raise HTTPException(
+            429, f"Trop de requêtes : réessayer dans {retry_after} s", headers={"Retry-After": str(retry_after)}
+        )
     if page * size > MAX_RESULT_WINDOW:
         raise HTTPException(422, f"Pagination limitée aux {MAX_RESULT_WINDOW} premiers résultats")
     params = SearchParams(
