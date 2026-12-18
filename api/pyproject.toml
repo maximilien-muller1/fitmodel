@@ -1,0 +1,24 @@
+[project]
+name = "fitmodel-api"
+version = "0.1.0"
+description = "API de recherche de Fitmodel (FastAPI + Elasticsearch)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.168.3",
+    "uvicorn==0.58.0",
+    # Même version que le serveur Elasticsearch et que scripts/reindex.py
+    "elasticsearch==8.15.1",
+]
+
+# Dépendances utiles seulement pour développer (tests), pas installées dans l'image Docker
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "httpx2==2.18.1",  # utilisé par le client de test de FastAPI (TestClient)
+    # Pour charger le mapping de scripts/reindex.py dans les tests d'intégration (le script importe pymongo)
+    "pymongo==4.9.1",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
