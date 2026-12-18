@@ -38,8 +38,10 @@ SCRAPER_TASKS = os.getenv(
 SCRAPER_MAX_PAGES_PER_TASK = int(os.getenv("SCRAPER_MAX_PAGES_PER_TASK", "2"))
 
 # --- Stockage ---
-# Ce que devient chaque item, dans l'ordre des nombres : écriture dans MongoDB, puis date retenue dans Redis
+# Ce que devient chaque item, dans l'ordre des nombres : validation (aucun document vide),
+# écriture dans MongoDB, puis date retenue dans Redis
 ITEM_PIPELINES = {
+    "fitmodel_scraper.pipelines.ValidationPipeline": 200,
     "fitmodel_scraper.pipelines.MongoRawPipeline": 300,
     "fitmodel_scraper.pipelines.RedisSeenPipeline": 400,
 }
