@@ -17,6 +17,7 @@ dependencies = [
 # Dépendances utiles seulement pour développer (tests), pas installées dans l'image Docker
 [dependency-groups]
 dev = [
+    "fakeredis>=2.41.0",
     "pytest>=9.2.0",
 ]
 

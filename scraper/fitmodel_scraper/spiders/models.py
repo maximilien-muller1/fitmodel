@@ -181,9 +181,10 @@ class ModelsSpider(scrapy.Spider):
             alerts.append(f"{stats.get_value('fitmodel/dropped/empty_page')} fiche(s) vide(s) écartée(s)")
         # Part de fiches sans un champ donné, seulement sur assez de fiches pour que ce soit significatif
         # (une collecte incrémentale peut ne relire que 2 ou 3 fiches)
+        # (valeurs par défaut identiques à settings.py, pour un spider créé sans les réglages du projet)
         pages = stats.get_value("fitmodel/model_pages", 0)
-        if pages >= self.settings.getint("SCRAPER_ALERT_MIN_PAGES"):
-            limit = self.settings.getfloat("SCRAPER_ALERT_MISSING_SHARE")
+        if pages >= self.settings.getint("SCRAPER_ALERT_MIN_PAGES", 20):
+            limit = self.settings.getfloat("SCRAPER_ALERT_MISSING_SHARE", 0.5)
             for key, missing in sorted(stats.get_stats().items()):
                 if key.startswith("fitmodel/missing_field/") and missing / pages > limit:
                     field = key.removeprefix("fitmodel/missing_field/")

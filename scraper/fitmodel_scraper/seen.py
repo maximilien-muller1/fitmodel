@@ -21,9 +21,10 @@ KEY = "fitmodel:last_modified"
 class SeenModels:
     """Lit et écrit les dates de mise à jour déjà vues, et continue sans Redis s'il ne répond pas."""
 
-    def __init__(self, redis_url):
+    def __init__(self, redis_url=None, client=None):
+        # client : les tests fournissent un faux Redis en mémoire (fakeredis) ; sinon, connexion à redis_url.
         # Délais courts : si Redis ne répond pas, on le sait en 2 secondes au lieu de bloquer la collecte
-        self.client = redis.Redis.from_url(
+        self.client = client or redis.Redis.from_url(
             redis_url, socket_connect_timeout=2, socket_timeout=2, decode_responses=True
         )
         self.available = self._ping()
