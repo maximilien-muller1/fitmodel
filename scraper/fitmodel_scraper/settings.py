@@ -38,11 +38,26 @@ SCRAPER_TASKS = os.getenv(
 SCRAPER_MAX_PAGES_PER_TASK = int(os.getenv("SCRAPER_MAX_PAGES_PER_TASK", "2"))
 
 # --- Stockage ---
-# Le pipeline qui écrit chaque item dans MongoDB (le nombre = l'ordre d'exécution)
-ITEM_PIPELINES = {"fitmodel_scraper.pipelines.MongoRawPipeline": 300}
+# Ce que devient chaque item, dans l'ordre des nombres : validation (aucun document vide),
+# écriture dans MongoDB, puis date retenue dans Redis
+ITEM_PIPELINES = {
+    "fitmodel_scraper.pipelines.ValidationPipeline": 200,
+    "fitmodel_scraper.pipelines.MongoRawPipeline": 300,
+    "fitmodel_scraper.pipelines.RedisSeenPipeline": 400,
+}
 # Adresse de MongoDB : localhost depuis le Mac, "mongo" depuis Docker Compose
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
 MONGO_DB = os.getenv("MONGO_DB", "fitmodel")
+# Adresse de Redis, qui garde la date de mise à jour des modèles déjà collectés (collecte incrémentale, lot 4)
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+# Alerte « le site a probablement changé » en fin de collecte : quand plus de la moitié des fiches n'ont pas
+# un champ (manques normaux mesurés sur 300 fiches : taille 30 %, licence 21 %, texte 4 %, autres 0 %),
+# à condition d'avoir lu au moins 20 fiches (en dessous, la proportion ne veut rien dire)
+SCRAPER_ALERT_MISSING_SHARE = 0.5
+SCRAPER_ALERT_MIN_PAGES = 20
+# Collecte incrémentale : "true" saute les fiches inchangées ; "false" retélécharge tout
+# (utile après l'ajout d'un champ au spider, qu'il faut alors relire sur toutes les fiches)
+SCRAPER_INCREMENTAL = os.getenv("SCRAPER_INCREMENTAL", "true")
 
 # --- Divers ---
 # Supprime l'avertissement de dépréciation affiché au démarrage

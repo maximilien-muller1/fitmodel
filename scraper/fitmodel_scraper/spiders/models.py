@@ -6,6 +6,8 @@ from urllib.parse import parse_qs, urlparse
 import scrapy
 from scrapy.spidermiddlewares.httperror import HttpError
 
+from fitmodel_scraper.seen import SeenModels
+
 # Adresse d'une page de liste : une tâche, triée par téléchargements, page n
 LIST_URL = "https://huggingface.co/models?pipeline_tag={task}&sort=downloads&p={page}"
 # Paramètres d'URL des étiquettes encore affichées sous forme de liens /models?clé=valeur
@@ -24,6 +26,13 @@ class ModelsSpider(scrapy.Spider):
     # Le spider ne suit jamais de lien hors de huggingface.co
     allowed_domains = ["huggingface.co"]
 
+    @classmethod
+    def from_crawler(cls, crawler, *args, **kwargs):
+        # Scrapy crée le spider par cette méthode : on y ajoute la mémoire Redis des modèles déjà collectés
+        spider = super().from_crawler(crawler, *args, **kwargs)
+        spider.seen = SeenModels(crawler.settings.get("REDIS_URL"))
+        return spider
+
     def start_requests(self):
         # Une première requête (page 0) par tâche configurée dans settings.py
         for task in self.settings.getlist("SCRAPER_TASKS"):
@@ -41,21 +50,46 @@ class ModelsSpider(scrapy.Spider):
         if not cards:
             self.logger.warning("Aucune carte trouvée : tâche=%s page=%s", task, page)
             self.crawler.stats.inc_value("fitmodel/empty_list_page")
+            if page == 0:
+                # Une PREMIÈRE page sans carte n'est jamais normale : alerte en fin de collecte (closed)
+                self.crawler.stats.inc_value("fitmodel/empty_first_list_page")
             return
+        # Ce que chaque carte nous apprend, avant même d'ouvrir la fiche
+        listed = []
         for card in cards:
             # Lien relatif vers la fiche, ex : /facebook/bart-large-cnn
             href = card.css("a::attr(href)").get()
-            # Date de dernière mise à jour du modèle : déjà au format ISO dans l'attribut datetime,
-            # ex : <time datetime="2024-02-13T18:02:05">Feb 13, 2024</time> (servira à l'incrémental, lot 4)
-            last_modified = card.css("time::attr(datetime)").get()
-            # Textes visibles de la carte, sans les séparateurs "•" (nettoyés au lot 3)
-            card_texts = [t.strip() for t in card.css("::text").getall() if t.strip() and t.strip() != "•"]
+            if not href:
+                # Carte sans lien : on la compte au lieu de planter
+                self.crawler.stats.inc_value("fitmodel/card_without_link")
+                continue
+            listed.append(
+                {
+                    "href": href,
+                    # Identifiant du modèle : /facebook/bart-large-cnn -> facebook/bart-large-cnn
+                    "model_id": href.strip("/"),
+                    # Date de dernière mise à jour : déjà au format ISO dans l'attribut datetime,
+                    # ex : <time datetime="2024-02-13T18:02:05">Feb 13, 2024</time>
+                    "last_modified": card.css("time::attr(datetime)").get(),
+                    # Textes visibles de la carte, sans les séparateurs "•" (nettoyés au lot 3)
+                    "card_texts": [t.strip() for t in card.css("::text").getall() if t.strip() and t.strip() != "•"],
+                }
+            )
+        # Collecte incrémentale : une fiche dont la date de mise à jour est déjà connue de Redis n'a pas changé
+        # depuis la dernière collecte, on ne la retélécharge pas. SCRAPER_INCREMENTAL=false force à tout relire.
+        unchanged = set()
+        if self.settings.getbool("SCRAPER_INCREMENTAL", True):
+            unchanged = self.seen.unchanged({card["model_id"]: card["last_modified"] for card in listed})
+        for card in listed:
+            if card["model_id"] in unchanged:
+                self.crawler.stats.inc_value("fitmodel/skipped_unchanged")
+                continue
             # On visite la fiche du modèle, en transmettant ce qu'on sait déjà
             yield response.follow(
-                href,
+                card["href"],
                 callback=self.parse_model,
                 errback=self.on_error,
-                cb_kwargs={"task": task, "list_card_texts": card_texts, "last_modified": last_modified},
+                cb_kwargs={"task": task, "list_card_texts": card["card_texts"], "last_modified": card["last_modified"]},
             )
         # Page suivante, tant qu'on n'a pas atteint le maximum configuré
         if page + 1 < self.settings.getint("SCRAPER_MAX_PAGES_PER_TASK"):
@@ -67,6 +101,8 @@ class ModelsSpider(scrapy.Spider):
             )
 
     def parse_model(self, response, task, list_card_texts, last_modified=None):
+        # Nombre de fiches lues : sert à calculer la part de fiches sans tel ou tel champ (closed)
+        self.crawler.stats.inc_value("fitmodel/model_pages")
         # Identifiant du modèle à partir de l'URL : /facebook/bart-large-cnn -> facebook/bart-large-cnn
         model_id = urlparse(response.url).path.strip("/")
         # Étiquettes de la fiche, lues dans l'URL des liens (?language=en, ?library=transformers…)
@@ -133,6 +169,29 @@ class ModelsSpider(scrapy.Spider):
             "http_status": response.status,
             "scraped_at": datetime.now(UTC).isoformat(),
         }
+
+    def closed(self, reason):
+        # Appelée par Scrapy à la fin de la collecte : les fiches lues ressemblent-elles à d'habitude ?
+        # Sinon, le site a probablement changé de structure : on le dit clairement (ERROR + compteur).
+        stats = self.crawler.stats
+        alerts = []
+        if stats.get_value("fitmodel/empty_first_list_page"):
+            alerts.append("une première page de liste ne contient aucune carte de modèle")
+        if stats.get_value("fitmodel/dropped/empty_page"):
+            alerts.append(f"{stats.get_value('fitmodel/dropped/empty_page')} fiche(s) vide(s) écartée(s)")
+        # Part de fiches sans un champ donné, seulement sur assez de fiches pour que ce soit significatif
+        # (une collecte incrémentale peut ne relire que 2 ou 3 fiches)
+        # (valeurs par défaut identiques à settings.py, pour un spider créé sans les réglages du projet)
+        pages = stats.get_value("fitmodel/model_pages", 0)
+        if pages >= self.settings.getint("SCRAPER_ALERT_MIN_PAGES", 20):
+            limit = self.settings.getfloat("SCRAPER_ALERT_MISSING_SHARE", 0.5)
+            for key, missing in sorted(stats.get_stats().items()):
+                if key.startswith("fitmodel/missing_field/") and missing / pages > limit:
+                    field = key.removeprefix("fitmodel/missing_field/")
+                    alerts.append(f"{missing}/{pages} fiches sans {field}")
+        for alert in alerts:
+            self.logger.error("Le site a probablement changé de structure : %s", alert)
+            stats.inc_value("fitmodel/alert")
 
     def on_error(self, failure):
         # Appelée par Scrapy quand une requête échoue : page introuvable (404), 429 toujours là après les
