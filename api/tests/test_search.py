@@ -7,14 +7,14 @@ from fitmodel_api.search import FACETS, SearchParams, build_search_body, format_
 
 def test_sans_texte_tous_les_modeles():
     body = build_search_body(SearchParams())
-    assert body["query"]["bool"]["must"] == {"match_all": {}}
+    assert body["query"]["function_score"]["query"]["bool"]["must"] == {"match_all": {}}
     assert "highlight" not in body  # rien à surligner
     assert "sort" not in body  # tri par pertinence = tri par défaut d'Elasticsearch
 
 
 def test_texte_cherche_dans_le_nom_et_la_description():
     body = build_search_body(SearchParams(q="  summarization of news "))
-    multi_match = body["query"]["bool"]["must"]["multi_match"]
+    multi_match = body["query"]["function_score"]["query"]["bool"]["must"]["multi_match"]
     assert multi_match["query"] == "summarization of news"
     assert multi_match["fields"] == ["name^3", "description"]
     assert set(body["highlight"]["fields"]) == {"name", "description"}
@@ -56,7 +56,7 @@ def test_compteurs_a_facettes_disjonctives():
 
 def test_filtres_de_plage_dans_la_requete():
     params = SearchParams(max_params=8, updated_after=date(2025, 1, 1))
-    filters = build_search_body(params)["query"]["bool"]["filter"]
+    filters = build_search_body(params)["query"]["function_score"]["query"]["bool"]["filter"]
     assert {"range": {"params_billions": {"lte": 8}}} in filters
     assert {"range": {"last_modified": {"gte": "2025-01-01"}}} in filters
 

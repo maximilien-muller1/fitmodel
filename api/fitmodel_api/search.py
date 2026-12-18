@@ -24,6 +24,10 @@ TEXT_FIELDS = ["name^3", "description"]
 # Tolérance aux fautes de frappe (lot 9) : aucune faute permise sous 5 lettres, 1 de 5 à 7 lettres, 2 au-delà.
 # Sous 5 lettres, une faute change souvent de modèle : "bart" ne doit pas trouver "bert" (D28)
 FUZZINESS = "AUTO:5,8"
+# Bonus de popularité (lot 9) : score final = pertinence × (1 + POPULARITY_WEIGHT × log10(1 + téléchargements)).
+# Avec 0,1 : ×1,3 pour 1 000 téléchargements, ×1,6 pour 1 million. Mesuré sur 300 modèles : au-delà de 0,1,
+# des modèles très téléchargés mais hors sujet remontent dans le haut des résultats (D29)
+POPULARITY_WEIGHT = 0.1
 
 # Tris proposés. "relevance" = score de pertinence d'Elasticsearch (BM25) ; les autres trient sur un champ,
 # en mettant à la fin les modèles où ce champ est absent (missing_fields du nettoyage)
@@ -70,6 +74,27 @@ def text_query(q: str | None) -> dict:
     }
 
 
+def popularity_boost(query: dict) -> dict:
+    """Entoure une requête d'un function_score : à pertinence proche, le modèle le plus téléchargé passe devant."""
+    return {
+        "function_score": {
+            "query": query,
+            "functions": [
+                # 1 + 0,1 × log10(1 + téléchargements) : les deux fonctions s'additionnent (score_mode sum)…
+                {"weight": 1},
+                {
+                    "field_value_factor": {"field": "downloads", "modifier": "log1p", "missing": 0},
+                    "weight": POPULARITY_WEIGHT,
+                },
+            ],
+            "score_mode": "sum",
+            # … puis multiplient le score de pertinence (boost_mode multiply) : l'effet ne dépend pas de l'échelle
+            # des scores, qui varie beaucoup d'une recherche à l'autre
+            "boost_mode": "multiply",
+        }
+    }
+
+
 def facet_filters(params: SearchParams) -> dict[str, dict]:
     """Un filtre `terms` par facette utilisée : plusieurs valeurs d'une même facette = OU (mit OU apache-2.0)."""
     return {
@@ -102,7 +127,8 @@ def build_search_body(params: SearchParams) -> dict:
     facets = facet_filters(params)
     body = {
         # Texte + filtres de plage : ils s'appliquent aux résultats ET à tous les compteurs
-        "query": {"bool": {"must": text_query(params.q), "filter": range_filters(params)}},
+        # (le tout dans un bonus de popularité : sans texte cherché, les plus téléchargés arrivent en premier)
+        "query": popularity_boost({"bool": {"must": text_query(params.q), "filter": range_filters(params)}}),
         # Filtres à facettes : appliqués aux résultats seulement (voir ci-dessus)
         "post_filter": {"bool": {"filter": list(facets.values())}},
         "aggs": {
