@@ -141,6 +141,8 @@ Le service `api` démarre avec `docker compose up` et cherche dans l'index Elast
 | Route | Rôle |
 |---|---|
 | `GET /search` | recherche plein texte + filtres + tri + pagination, avec compteurs par filtre et surlignage |
+| `GET /suggest?q=bart lar` | autocomplétion : les modèles dont le nom commence par le texte tapé, les plus téléchargés d'abord (lot 9) |
+| `GET /similar/{model_id}` | les modèles qui ressemblent à un modèle donné (`more_like_this`, lot 9) |
 | `GET /health` | état de l'API et nombre de documents dans l'index (503 si l'index est absent ou si Elasticsearch ne répond pas) |
 
 Paramètres de `/search` (tous facultatifs) :
@@ -162,7 +164,20 @@ curl -s localhost:8000/health
 
 La réponse contient `total`, les `results` de la page (avec `highlight` : nom et extraits de la description, mots trouvés entourés de `<mark>`) et `facets` : pour chaque filtre, les valeurs et leur nombre de modèles. Le compteur d'un filtre ignore ses propres valeurs choisies (facettes « disjonctives », D20) : avec `license=mit`, le compteur des licences continue d'afficher `apache-2.0 (35)` pour pouvoir l'ajouter.
 
-Tests (dans `api/`) : `uv run pytest` (30 tests sans Elasticsearch, dont 10 sur le cache et la limite de requêtes avec un faux Redis en mémoire ; 10 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
+Tests (dans `api/`) : `uv run pytest` (42 tests sans Elasticsearch, dont 10 sur le cache et la limite de requêtes avec un faux Redis en mémoire ; 15 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
+
+### Pertinence et fonctions avancées (Elasticsearch)
+
+- **Fautes de frappe** : « sumarization » trouve « summarization ». Aucune faute permise sous 5 lettres (« bart » ne doit pas trouver « bert »), 1 de 5 à 7 lettres, 2 au-delà (D28).
+- **Popularité** : à pertinence proche, le modèle le plus téléchargé passe devant ; sans texte cherché, les plus téléchargés arrivent en premier. Le bonus est volontairement doux (+30 % au plus), réglé en comparant plusieurs poids sur les 300 modèles (D29).
+- **Autocomplétion** : `/suggest` s'appuie sur le sous-champ `name.suggest` (`search_as_you_type`), qui indexe les débuts de mots du nom (D27).
+- **Modèles similaires** : `/similar` cherche les fiches qui partagent le plus de mots caractéristiques avec celle du modèle de départ (D30).
+
+```bash
+curl -s "localhost:8000/search?q=sumarization&size=3"          # faute de frappe rattrapée
+curl -s "localhost:8000/suggest?q=bart%20lar"                  # bart-large-cnn, bart-large-xsum…
+curl -s "localhost:8000/similar/Qwen/Qwen3-8B"                 # Qwen3-4B, Qwen3-14B…
+```
 
 ### Cache et limite de requêtes (Redis)
 
