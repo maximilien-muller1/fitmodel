@@ -31,3 +31,16 @@ class MongoRawPipeline:
         self.collection.update_one({"model_id": item["model_id"]}, {"$set": dict(item)}, upsert=True)
         # On renvoie l'item pour les éventuels pipelines suivants
         return item
+
+
+class RedisSeenPipeline:
+    """Retient dans Redis la date de mise à jour du modèle qui vient d'être enregistré (collecte incrémentale).
+
+    Placé APRÈS MongoRawPipeline dans ITEM_PIPELINES : si l'écriture dans MongoDB échoue, l'item n'arrive
+    jamais ici, donc le modèle n'est pas marqué « vu » et il sera retéléchargé à la prochaine collecte.
+    """
+
+    def process_item(self, item, spider):
+        # spider.seen : la mémoire Redis créée par le spider (seen.py)
+        spider.seen.remember(item["model_id"], item.get("last_modified"))
+        return item
