@@ -77,11 +77,16 @@ services:
     environment:
       - ES_URL=http://elasticsearch:9200   # "elasticsearch" = nom du service
       - ES_INDEX=${ES_INDEX:-models}
+      - REDIS_URL=redis://redis:6379/0     # cache des recherches et limite de requêtes (lot 7)
+      - SEARCH_CACHE_TTL_SECONDS=${SEARCH_CACHE_TTL_SECONDS:-600}
+      - RATE_LIMIT_PER_MINUTE=${RATE_LIMIT_PER_MINUTE:-60}
     ports:
       - "8000:8000"                        # documentation interactive : http://localhost:8000/docs
     depends_on:
       elasticsearch:
         condition: service_healthy         # attend qu'Elasticsearch réponde avant de démarrer
+      redis:
+        condition: service_healthy         # et Redis (s'il tombe ensuite, l'API répond quand même, sans cache)
     healthcheck:                           # l'API répond ? (Python : curl n'est pas installé dans l'image)
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs')"]
       interval: 10s
@@ -90,7 +95,6 @@ services:
     restart: unless-stopped                # un service web : relancé s'il s'arrête (contrairement au scraper)
 
   # --- À ajouter dans les lots suivants ---
-  # redis côté api : (lot 7) cache des recherches + rate limiting
   # front:     (lot 8)  build: ./front     → dépend de api
 
 volumes:                                   # volumes nommés : stockage persistant géré par Docker
