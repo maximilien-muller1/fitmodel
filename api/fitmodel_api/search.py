@@ -207,3 +207,31 @@ def format_response(es_response: dict, params: SearchParams) -> dict:
         "results": results,
         "facets": facets,
     }
+
+
+# --- Autocomplétion (lot 9) ---
+
+# Sous-champs search_as_you_type du nom (mapping : name.suggest) : débuts de mots, groupes de 2 et de 3 mots
+SUGGEST_FIELDS = ["name.suggest", "name.suggest._2gram", "name.suggest._3gram"]
+SUGGEST_RESULT_FIELDS = ("model_id", "name", "task", "downloads")
+
+
+def build_suggest_body(q: str, size: int) -> dict:
+    """Suggestions pendant la frappe : modèles dont le nom contient les mots tapés, le dernier pouvant être
+    un début de mot ("bart lar" -> "bart-large-cnn"), les plus téléchargés d'abord."""
+    return {
+        "size": size,
+        "_source": list(SUGGEST_RESULT_FIELDS),
+        "query": popularity_boost(
+            # bool_prefix : chaque mot tapé est cherché tel quel, sauf le dernier, cherché comme un début de mot ;
+            # operator "and" : tous les mots tapés doivent se retrouver dans le nom
+            {"multi_match": {"query": q.strip(), "type": "bool_prefix", "fields": SUGGEST_FIELDS, "operator": "and"}}
+        ),
+    }
+
+
+def format_suggestions(es_response: dict) -> list[dict]:
+    """Réponse d'Elasticsearch -> liste courte de modèles {model_id, name, task, downloads}."""
+    return [
+        {field: hit["_source"].get(field) for field in SUGGEST_RESULT_FIELDS} for hit in es_response["hits"]["hits"]
+    ]

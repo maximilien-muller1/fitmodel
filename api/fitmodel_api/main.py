@@ -15,7 +15,14 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from fitmodel_api.redis_store import RateLimiter, SearchCache, cache_key, connect_redis
-from fitmodel_api.search import MAX_RESULT_WINDOW, SearchParams, build_search_body, format_response
+from fitmodel_api.search import (
+    MAX_RESULT_WINDOW,
+    SearchParams,
+    build_search_body,
+    build_suggest_body,
+    format_response,
+    format_suggestions,
+)
 
 # Adresse d'Elasticsearch : localhost hors Docker, "elasticsearch" (nom du service) depuis Docker Compose
 ES_URL = os.getenv("ES_URL", "http://localhost:9200")
@@ -102,6 +109,13 @@ class SearchResponse(BaseModel):
     facets: dict[str, list[FacetValue]]  # compteurs par filtre : task, license, language, library, author
 
 
+class Suggestion(BaseModel):
+    model_id: str
+    name: str | None = None
+    task: str | None = None
+    downloads: int | None = None
+
+
 class Sort(StrEnum):
     relevance = "relevance"
     downloads = "downloads"
@@ -184,3 +198,26 @@ def search(
     cache.set(key, result)
     http_response.headers["X-Cache"] = "MISS"
     return result
+
+
+@app.get("/suggest", response_model=list[Suggestion])
+def suggest(
+    es: Annotated[Elasticsearch, Depends(get_es)],
+    index: Annotated[str, Depends(get_index)],
+    q: Annotated[str, Query(min_length=1, max_length=100, description="Début du nom d'un modèle, ex : bart lar")],
+    size: Annotated[int, Query(ge=1, le=10)] = 5,
+):
+    """Autocomplétion (lot 9) : modèles dont le nom commence par le texte tapé, les plus téléchargés d'abord.
+
+    Ni limite de requêtes ni cache ici : l'interface envoie une requête à chaque lettre tapée, et ces requêtes
+    sont très légères (pas d'agrégation), Elasticsearch y répond en quelques millisecondes.
+    """
+    if not q.strip():
+        return []
+    try:
+        response = es.search(index=index, **build_suggest_body(q, size))
+    except NotFoundError:
+        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+    except ESConnectionError:
+        raise HTTPException(503, "Elasticsearch ne répond pas") from None
+    return format_suggestions(response.body)
