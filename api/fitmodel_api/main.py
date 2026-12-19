@@ -15,7 +15,16 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from fitmodel_api.redis_store import RateLimiter, SearchCache, cache_key, connect_redis
-from fitmodel_api.search import MAX_RESULT_WINDOW, SearchParams, build_search_body, format_response
+from fitmodel_api.search import (
+    MAX_RESULT_WINDOW,
+    SearchParams,
+    build_search_body,
+    build_similar_body,
+    build_suggest_body,
+    format_response,
+    format_similar,
+    format_suggestions,
+)
 
 # Adresse d'Elasticsearch : localhost hors Docker, "elasticsearch" (nom du service) depuis Docker Compose
 ES_URL = os.getenv("ES_URL", "http://localhost:9200")
@@ -102,6 +111,28 @@ class SearchResponse(BaseModel):
     facets: dict[str, list[FacetValue]]  # compteurs par filtre : task, license, language, library, author
 
 
+class Suggestion(BaseModel):
+    model_id: str
+    name: str | None = None
+    task: str | None = None
+    downloads: int | None = None
+
+
+class SimilarModel(BaseModel):
+    model_id: str
+    name: str | None = None
+    task: str | None = None
+    license: str | None = None
+    downloads: int | None = None
+    url: str | None = None
+    score: float | None = None  # ressemblance avec le modèle de départ (plus c'est haut, plus il ressemble)
+
+
+class SimilarResponse(BaseModel):
+    model_id: str  # le modèle de départ
+    similar: list[SimilarModel]
+
+
 class Sort(StrEnum):
     relevance = "relevance"
     downloads = "downloads"
@@ -184,3 +215,46 @@ def search(
     cache.set(key, result)
     http_response.headers["X-Cache"] = "MISS"
     return result
+
+
+@app.get("/suggest", response_model=list[Suggestion])
+def suggest(
+    es: Annotated[Elasticsearch, Depends(get_es)],
+    index: Annotated[str, Depends(get_index)],
+    q: Annotated[str, Query(min_length=1, max_length=100, description="Début du nom d'un modèle, ex : bart lar")],
+    size: Annotated[int, Query(ge=1, le=10)] = 5,
+):
+    """Autocomplétion (lot 9) : modèles dont le nom commence par le texte tapé, les plus téléchargés d'abord.
+
+    Ni limite de requêtes ni cache ici : l'interface envoie une requête à chaque lettre tapée, et ces requêtes
+    sont très légères (pas d'agrégation), Elasticsearch y répond en quelques millisecondes.
+    """
+    if not q.strip():
+        return []
+    try:
+        response = es.search(index=index, **build_suggest_body(q, size))
+    except NotFoundError:
+        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+    except ESConnectionError:
+        raise HTTPException(503, "Elasticsearch ne répond pas") from None
+    return format_suggestions(response.body)
+
+
+@app.get("/similar/{model_id:path}", response_model=SimilarResponse)
+def similar(
+    es: Annotated[Elasticsearch, Depends(get_es)],
+    index: Annotated[str, Depends(get_index)],
+    model_id: str,  # ":path" dans la route : model_id contient un « / », ex : facebook/bart-large-cnn
+    size: Annotated[int, Query(ge=1, le=10)] = 5,
+):
+    """Modèles similaires (lot 9) : ceux dont le nom et la description ressemblent le plus au modèle donné."""
+    try:
+        # _id = model_id dans l'index (scripts/reindex.py) : on vérifie d'abord que le modèle existe
+        if not es.exists(index=index, id=model_id):
+            raise HTTPException(404, f"Modèle inconnu : {model_id}")
+        response = es.search(index=index, **build_similar_body(index, model_id, size))
+    except NotFoundError:
+        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+    except ESConnectionError:
+        raise HTTPException(503, "Elasticsearch ne répond pas") from None
+    return {"model_id": model_id, "similar": format_similar(response.body)}

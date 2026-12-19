@@ -64,10 +64,10 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 ## Semaine du 5 janvier
 
 ### Lot 9 – Fonctionnalités avancées Elasticsearch 🟣 (A)
-- [ ] Autocomplétion (`/suggest`)
-- [ ] Tolérance aux fautes de frappe
-- [ ] Boost de popularité (`function_score`)
-- [ ] Modèles similaires (`more_like_this`, `/similar`)
+- [x] Autocomplétion (`/suggest`)
+- [x] Tolérance aux fautes de frappe
+- [x] Boost de popularité (`function_score`)
+- [x] Modèles similaires (`more_like_this`, `/similar`)
 
 ### Lots 11-12 – IA générative ⭐ (A + B, seulement si les lots 0 à 10 sont terminés)
 - [ ] Extraction structurée par LLM local (Ollama) : langues, usage commercial, limites → champs filtrables

@@ -127,3 +127,34 @@ def test_pagination(client):
 
 def test_health(client):
     assert client.get("/health").json() == {"status": "ok", "index": INDEX, "documents": 5}
+
+
+# --- Fonctionnalités avancées d'Elasticsearch (lot 9) ---
+
+
+def test_une_faute_de_frappe_trouve_quand_meme(client):
+    # « sumarization », un seul m : 2 fautes permises au-delà de 8 lettres
+    assert "facebook/bart-large-cnn" in ids(client.get("/search", params={"q": "sumarization"}))
+
+
+def test_aucune_faute_permise_sur_un_mot_court(client):
+    # « qwem » (4 lettres) ne doit pas trouver « qwen » : sous 5 lettres, une faute changerait de modèle
+    assert client.get("/search", params={"q": "qwem"}).json()["total"] == 0
+
+
+def test_sans_texte_les_plus_telecharges_d_abord(client):
+    # Sans texte, tous les modèles ont la même pertinence : le bonus de popularité les départage
+    assert ids(client.get("/search"))[0] == "Qwen/Qwen3-8B"  # 5,3 millions de téléchargements
+
+
+def test_autocompletion(client):
+    assert client.get("/suggest", params={"q": "bar"}).json()[0]["model_id"] == "facebook/bart-large-cnn"
+    assert client.get("/suggest", params={"q": "qwen3 8"}).json()[0]["model_id"] == "Qwen/Qwen3-8B"
+
+
+def test_modeles_similaires(client):
+    response = client.get("/similar/facebook/bart-large-cnn")
+    assert response.status_code == 200
+    # le modèle de départ n'est jamais dans ses propres « similaires »
+    assert "facebook/bart-large-cnn" not in [m["model_id"] for m in response.json()["similar"]]
+    assert client.get("/similar/organisation/inconnu").status_code == 404
