@@ -169,7 +169,7 @@ Tests (dans `api/`) : `uv run pytest` (42 tests sans Elasticsearch, dont 10 sur 
 ### Pertinence et fonctions avancées (Elasticsearch)
 
 - **Fautes de frappe** : « sumarization » trouve « summarization ». Aucune faute permise sous 5 lettres (« bart » ne doit pas trouver « bert »), 1 de 5 à 7 lettres, 2 au-delà (D28).
-- **Popularité** : à pertinence proche, le modèle le plus téléchargé passe devant ; sans texte cherché, les plus téléchargés arrivent en premier. Le bonus est volontairement doux (+30 % au plus), réglé en comparant plusieurs poids sur les 300 modèles (D29).
+- **Popularité** : à pertinence proche, le modèle le plus téléchargé passe devant ; sans texte cherché, les plus téléchargés arrivent en premier. Le bonus est volontairement doux (×1,3 pour 1 000 téléchargements, ×1,6 pour 1 million), réglé en comparant plusieurs poids sur les 300 modèles (D29).
 - **Autocomplétion** : `/suggest` s'appuie sur le sous-champ `name.suggest` (`search_as_you_type`), qui indexe les débuts de mots du nom (D27).
 - **Modèles similaires** : `/similar` cherche les fiches qui partagent le plus de mots caractéristiques avec celle du modèle de départ (D30).
 
