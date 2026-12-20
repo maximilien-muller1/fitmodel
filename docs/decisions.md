@@ -129,4 +129,31 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Si Redis tombe** : pas de limite ; on préfère servir les recherches plutôt que tout refuser.
 - **Limites connues** : jusqu'à 2 × 60 requêtes passent à cheval sur deux minutes (une fenêtre glissante corrigerait cela) ; derrière un proxy, ou depuis la machine qui fait tourner Docker, toutes les requêtes arrivent de la même adresse (il faudrait lire l'en-tête `X-Forwarded-For`).
 
-*(À compléter au fil des lots : fonctionnalités avancées d'Elasticsearch…)*
+## D27 – Autocomplétion avec un sous-champ `search_as_you_type` (lot 9)
+
+- **Décision** : `name.suggest`, de type `search_as_you_type`. Elasticsearch y indexe les débuts de mots du nom et des groupes de 2 ou 3 mots. `/suggest` l'interroge avec `multi_match` de type `bool_prefix` : chaque mot tapé doit se retrouver dans le nom, le dernier pouvant n'être qu'un début de mot (« bart lar » → `bart-large-cnn`). Les plus téléchargés passent devant (même bonus que D29).
+- **Alternative écartée** : le *completion suggester*, très rapide mais qui ne reconnaît que le début du nom entier : « large » ne trouverait pas `bart-large-cnn`.
+- **Ni cache ni limite de requêtes** sur `/suggest` : l'interface enverra une requête par lettre tapée, et ces requêtes sont légères (pas d'agrégation). C'est à l'interface d'attendre une courte pause dans la frappe avant d'appeler l'API.
+
+## D28 – Tolérance aux fautes de frappe : `fuzziness` « AUTO:5,8 » (lot 9)
+
+- **Décision** : `fuzziness: AUTO:5,8` et `prefix_length: 1` dans la recherche plein texte. Aucune faute permise sous 5 lettres, 1 de 5 à 7 lettres, 2 au-delà ; la première lettre doit être juste.
+- **Justification** : mesuré sur 300 modèles, « sumarization » passait de 0 à 47 résultats. Avec le réglage par défaut (`AUTO`, une faute dès 3 lettres), « bart » trouvait aussi `toxic-bert` : dans ce domaine, les noms courts (bart, bert, gpt2, t5) doivent être exacts. Une faute sur la première lettre est rare, et l'interdire rend la recherche plus rapide.
+
+## D29 – Bonus de popularité doux, multiplicatif (lot 9)
+
+- **Décision** : `function_score` ; score final = pertinence × (1 + 0,1 × log10(1 + téléchargements)). Cela donne ×1,3 pour 1 000 téléchargements et ×1,6 pour 1 million.
+- **Mesures** sur 5 recherches et 300 modèles :
+  - un bonus fort (pertinence × log10(1 + téléchargements)) faisait remonter de gros modèles de conversation sur « question answering » ;
+  - un bonus ajouté au score dépend de l'échelle des scores, qui varie d'une recherche à l'autre (≈ 4 pour « question answering », ≈ 13 pour « summarizing news ») ;
+  - avec un poids de 0,2, des intrus réapparaissent ; avec 0,1, le haut des résultats reste dans le sujet, et les modèles populaires d'un même sujet passent devant (`Qwen3-Embedding-0.6B` avant `Qwen3-Embedding-4B` sur « sentence embeddings »).
+- **Logarithme** : 10 millions de téléchargements ne valent pas 10 000 fois 1 000. Le logarithme écrase les écarts.
+- **Sans texte cherché**, tous les modèles ont la même pertinence : les plus téléchargés arrivent en premier.
+
+## D30 – Modèles similaires avec `more_like_this` (lot 9)
+
+- **Décision** : `/similar/{model_id}` lance une requête `more_like_this` sur le nom et la description. Elasticsearch garde les 25 mots les plus caractéristiques de la fiche de départ (fréquents dans la fiche, rares dans l'index, présents dans au moins 2 fiches) et cherche les fiches qui en partagent au moins 30 %. La fiche de départ est exclue des résultats.
+- **Essais** : `Qwen3-8B` → `Qwen3-4B`, `Qwen3-14B`… ; `bge-small-en-v1.5` → autres modèles bge ; `roberta-base-squad2` → autres modèles SQuAD 2.0.
+- **Limite** : la ressemblance ne porte que sur les mots. Deux modèles décrits différemment mais faits pour la même tâche ne se trouvent pas ; c'est ce que permettrait une recherche sémantique par embeddings (bonus IA, lots 11-12).
+
+*(À compléter au fil des lots.)*

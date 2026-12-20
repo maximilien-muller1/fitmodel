@@ -52,8 +52,13 @@ MAPPINGS = {
         # Organisation qui publie le modèle (facebook, Qwen…) : filtre et compteur par organisation
         "author": {"type": "keyword"},
         # Nom du modèle : "text" pour trouver "bart" dans "bart-large-cnn" (découpé sur les tirets),
-        # plus un sous-champ name.keyword pour le tri et la correspondance exacte
-        "name": {"type": "text", "fields": {"keyword": {"type": "keyword"}}},
+        # plus un sous-champ name.keyword pour le tri et la correspondance exacte, et un sous-champ
+        # name.suggest pour l'autocomplétion (lot 9) : search_as_you_type indexe aussi les débuts de mots
+        # ("b", "ba", "bar"…), donc "bar" trouve "bart-large-cnn" pendant que l'utilisateur tape
+        "name": {
+            "type": "text",
+            "fields": {"keyword": {"type": "keyword"}, "suggest": {"type": "search_as_you_type"}},
+        },
         # Valeurs exactes pour les filtres et leurs compteurs : en "text", "apache-2.0" serait découpé
         # en "apach" et "2.0" et les compteurs seraient faux. Un champ peut contenir une liste de valeurs
         # (il n'y a pas de type "tableau" dans Elasticsearch)

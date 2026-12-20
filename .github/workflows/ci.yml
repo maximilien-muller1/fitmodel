@@ -41,6 +41,9 @@ jobs:
           docker compose up -d --wait api                                         # échoue si le healthcheck ne passe pas
           curl -fsS "http://localhost:8000/search?q=summarizing" | grep -q '"model_id":"facebook/bart-large-cnn"'
           curl -fsS -o /dev/null -D - "http://localhost:8000/search?q=summarizing" | grep -qi "x-cache: hit"   # 2e fois : cache Redis (lot 7)
+          curl -fsS "http://localhost:8000/search?q=sumarization" | grep -q 'facebook/bart-large-cnn'   # faute de frappe (lot 9)
+          curl -fsS "http://localhost:8000/suggest?q=bar" | grep -q 'facebook/bart-large-cnn'          # autocomplétion (lot 9)
+          curl -fsS "http://localhost:8000/similar/facebook/bart-large-cnn" > /dev/null               # modèles similaires (lot 9)
           curl -fsS "http://localhost:8000/search?license=mit" | grep -q '"total":2'
       - name: Arrêter
         if: always()
