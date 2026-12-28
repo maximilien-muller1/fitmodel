@@ -92,14 +92,47 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Limite connue** : pendant la reconstruction (quelques secondes), la recherche ne renvoie rien. Amélioration possible : construire le nouvel index à côté (`models_v2`), puis faire pointer d'un coup l'alias `models` vers lui, sans coupure.
 - **Dépendances** : déclarées en tête du script (format standard des scripts Python, lu par `uv run`) : pas de projet à installer pour un seul fichier.
 
-## D19 – L'API cherche dans Elasticsearch seulement (lot 6)
+## D14 – Un schéma MongoDB par collection : souple pour `raw`, strict pour `clean` (lot 2)
 
-> Numérotation : D14 à D18 sont réservées aux lots 2 et 3 (PR #19 et #20), en attente de fusion.
+- **Contexte** : MongoDB accepte par défaut n'importe quel document. Une erreur de nettoyage (« 1.65k » laissé en texte, date en texte, champ mal nommé) ne serait découverte qu'à la réindexation, voire jamais.
+- **Décision** : un validateur `$jsonSchema` sur chaque collection (`validationLevel: strict`, `validationAction: error`), défini dans `scraper/fitmodel_scraper/storage.py` et appliqué à chaque démarrage (`create_collection`, ou `collMod` si la collection existe déjà).
+  - `raw` : seuls `model_id`, `url`, `task` et `scraped_at` sont obligatoires ; tout autre champ est accepté, en texte brut (D8). Un document sans `model_id` est refusé.
+  - `clean` : chaque champ a un type (entiers ≥ 0 pour `downloads` et `likes`, vraie date pour `last_modified`, listes de textes…) et `additionalProperties: false` refuse tout champ inconnu, comme `dynamic: strict` dans Elasticsearch (D12).
+- **Justification** : on garde la souplesse de MongoDB là où elle sert (la donnée brute, dont la forme dépend du site) et on impose un contrat là où les autres briques en dépendent (`clean` est lu par la réindexation et, à travers Elasticsearch, par l'API). L'erreur apparaît au moment de l'écriture, avec le document fautif.
+- **`last_modified` en date MongoDB plutôt qu'en texte ISO** : tri et filtres par période corrects quel que soit le format, et le client Elasticsearch la convertit tout seul. Les exemples de `scripts/exemples_clean.json` utilisent le format étendu `{"$date": "…"}` que lit `mongoimport`.
+- **Champs de suivi** : `cleaned_at` et `missing_fields` (champs absents de la fiche, marqués au nettoyage) restent dans Mongo : `reindex.py` n'envoie que les champs du mapping.
+- **Alternative écartée** : un ODM (MongoEngine, Beanie) qui valide en Python : le contrôle ne s'appliquerait qu'à notre code, alors que le validateur protège aussi `mongoimport` et `mongosh`.
+
+## D15 – Un seul index par collection : unique sur `model_id` (lot 2)
+
+- **Décision** : `raw` et `clean` ont chacune un index unique sur `model_id` (en plus de `_id`), et aucun autre.
+- **Justification** : chaque index doit servir une requête réelle. Ici, MongoDB ne fait que trois choses : retrouver un modèle par `model_id` (chaque upsert, d'où l'index, qui interdit aussi les doublons : D4), lire `raw` en entier (nettoyage) et lire `clean` en entier (réindexation). Les recherches et filtres de l'application (tâche, licence, taille, popularité) passent par Elasticsearch. Un index sur `task` ou `downloads` dans Mongo ne serait utilisé par aucune requête et ralentirait chaque écriture.
+- **À revoir si** une requête MongoDB filtrée apparaît (par exemple « fiches scrapées depuis hier » pour un nettoyage incrémental : index sur `scraped_at`).
+
+## D16 – Champs manquants : marqués, jamais inventés (lot 3)
+
+- **Décision** : un champ facultatif (`downloads`, `likes`, `params_billions`, `last_modified`, `description`) absent ou illisible n'est pas écrit dans `clean` ; son nom est ajouté à `missing_fields`. La licence est toujours présente, avec la valeur `unknown` si la fiche n'en déclare pas (et `license` dans `missing_fields`).
+- **Justification** : une valeur par défaut fausserait les résultats : un modèle à « 0 téléchargement » serait classé dernier par popularité, une taille à 0 passerait tous les filtres « moins de 8 milliards ». Un champ absent est simplement ignoré par Elasticsearch dans les tris et les filtres. Pour la licence, « inconnue » est au contraire une information utile à une entreprise : c'est une valeur filtrable.
+- **Suivi** : le nettoyage affiche le nombre de fiches par champ manquant ; un nombre qui explose signale un changement du site (comme les compteurs du spider, D9).
+
+## D17 – Description tirée du HTML de la fiche, sans blocs de code (lot 3)
+
+- **Décision** : `description` est construite à partir de `card_html` : les balises `<pre>` (blocs de code d'exemple), `<script>`, `<style>`, `<svg>` et `<button>` sont retirées, puis le texte est extrait avec un espace entre les blocs. Les restes de Markdown non rendu (```` ``` ````, `##`, `**`, `[texte](lien)`) sont retirés par expressions régulières. À défaut de HTML, on part de `card_text`.
+- **Justification** : dans le HTML, un bloc de code est repérable sans ambiguïté (`<pre>`) ; dans le texte brut, il est mélangé au reste. Le code d'exemple (`from transformers import pipeline`…) est presque identique d'une fiche à l'autre : indexé, il ferait remonter n'importe quel modèle sur des mots comme « import » ou « pipeline ».
+
+## D18 – Le nettoyage, un service Docker séparé et rejouable (lot 3)
+
+- **Décision** : `python -m fitmodel_scraper.clean` relit tout `raw` et remplace chaque document de `clean` (upsert sur `model_id`, écriture par paquets de 500 avec `bulk_write(ordered=False)`). Dans Docker Compose, le service `cleaner` (même image que le scraper) démarre quand le scraper a terminé sans erreur (`service_completed_successfully`).
+- **Justification** : séparer collecte et nettoyage permet de corriger une règle et de la rejouer sur toutes les fiches en quelques secondes, sans re-télécharger Hugging Face (D3). Le remplacement complet (plutôt que `$set`) fait disparaître de `clean` un champ devenu absent. Un document refusé par le schéma de `clean` (D14) n'empêche pas d'écrire les autres, mais il est affiché et le script sort en erreur (code 1).
+- **Alternative écartée** : nettoyer dans un pipeline Scrapy, au moment de la collecte : plus simple, mais toute correction du nettoyage obligerait à re-scraper.
+- **Dépôts écartés** : un dépôt à « 0 params » n'est pas un modèle et n'entre pas dans `clean` (relecture de Max : 5 dépôts de statistiques `unslothai/*`, jusqu'à 984 000 téléchargements, sinon en tête des tris par popularité). Il reste dans `raw`. Une taille absente n'écarte jamais un modèle : c'est le cas de 30 % des fiches.
+
+## D19 – L'API cherche dans Elasticsearch seulement (lot 6)
 
 - **Décision** : `/search` n'interroge qu'Elasticsearch ; MongoDB n'est pas lu par l'API. La requête est construite par des fonctions pures (`api/fitmodel_api/search.py`), testées sans Elasticsearch ; `main.py` ne fait que valider les paramètres, appeler Elasticsearch et gérer les erreurs.
 - **Justification** : Elasticsearch fait tout ce dont la recherche a besoin en une requête (score de pertinence, filtres, compteurs, surlignage) ; Mongo reste la référence d'où l'index est reconstruit (D13). Séparer construction de la requête et appel réseau rend chaque règle testable en une ligne.
 - **Validation par FastAPI** : types et bornes déclarés dans la signature de la route (`size` ≤ 50, `page` ≥ 1, `sort` parmi 4 valeurs, `updated_after` une date…) : un paramètre invalide est refusé (422) avant d'interroger Elasticsearch, et la documentation `/docs` est générée à partir de ces mêmes déclarations. Pagination limitée aux 10 000 premiers résultats (`index.max_result_window` d'Elasticsearch).
-- **Erreurs** : index absent ou Elasticsearch injoignable → 503 avec un message qui dit quoi faire, au lieu d'une erreur 500.
+- **Erreurs** : index absent ou Elasticsearch injoignable → 503 avec un message qui dit quoi faire ; toute autre erreur d'Elasticsearch → 502, au lieu d'une erreur 500 sans explication.
 
 ## D20 – Compteurs à facettes « disjonctives » avec `post_filter` (lot 6)
 
@@ -113,6 +146,25 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Décision** : `multi_match` de type `best_fields` sur `name^3` et `description` ; tris possibles par pertinence (défaut), téléchargements, likes ou date de mise à jour, avec `missing: _last`.
 - **Justification** : un mot présent dans le nom du modèle (« bart », « summarization ») est un signal bien plus fort qu'une mention dans une longue fiche. Les modèles dont un champ est absent (D16) restent visibles, mais après les autres. Le boost de popularité dans le score (`function_score`), l'autocomplétion et la tolérance aux fautes de frappe viennent au lot 9.
 - **Filtre de taille** : `max_params` exclut les modèles de taille inconnue, car on ne peut pas garantir qu'ils tiennent sur l'infrastructure demandée.
+
+## D22 – Collecte incrémentale : Redis retient la date de mise à jour de chaque modèle (lot 4)
+
+- **Décision** : un hash Redis `fitmodel:last_modified` associe chaque `model_id` à la date lue sur sa carte de la page de liste. Sur chaque page de liste, une seule requête `HMGET` donne les dates connues des 30 modèles ; une fiche dont la date n'a pas changé n'est pas retéléchargée (compteur `fitmodel/skipped_unchanged`). La date n'est enregistrée qu'après l'écriture réussie dans Mongo : `RedisSeenPipeline` est placé après `MongoRawPipeline`.
+- **Justification** : la date est sur la page de liste (D7), donc connue avant d'ouvrir la fiche ; une relance ne coûte que les pages de liste (mesuré : 30 fiches en 75 s, puis 0 fiche en 3 s). Un hash plutôt qu'un simple ensemble d'URLs déjà vues : on repère aussi les fiches **modifiées**, pas seulement les nouvelles.
+- **Si Redis tombe** : un avertissement, et la collecte continue en entier ; l'upsert sur `model_id` évite les doublons. Redis n'est qu'une mémoire de travail, Mongo reste la référence.
+- **Limites** : les pages de liste sont toujours relues ; les téléchargements et likes d'un modèle inchangé ne sont pas rafraîchis (amélioration : une collecte complète périodique avec `SCRAPER_INCREMENTAL=false`) ; si Redis perd ses données, la collecte suivante est complète (amélioration : reconstruire la mémoire depuis `raw`).
+
+## D23 – Aucun document vide en base (lot 4)
+
+- **Décision** : `ValidationPipeline`, avant l'écriture, écarte une fiche sans `model_id`, ou sans aucun des champs presque toujours présents sur une fiche (texte, téléchargements, likes). Elle est comptée (`fitmodel/dropped/…`), et comme elle n'atteint pas Redis, elle sera retentée à la collecte suivante.
+- **Justification** : une page vide est une page qui n'est pas une fiche, ou un site qui a changé ; l'insérer polluerait `raw`, puis `clean` et l'index. Une fiche à qui il ne manque que le texte reste gardée (13 modèles sur 300 n'en ont pas).
+
+## D24 – Alerte de changement du site en fin de collecte (lot 4)
+
+- **Décision** : à la fermeture du spider (`closed`), un ERROR « Le site a probablement changé de structure » et le compteur `fitmodel/alert` quand une première page de liste ne contient aucune carte, quand au moins une fiche vide a été écartée, ou quand, sur au moins 20 fiches, plus de 50 % n'ont pas un champ.
+- **Justification des seuils** : manques normaux mesurés sur 300 fiches (taille 30 %, licence 21 %, texte 4 %, autres 0 %), alors qu'un sélecteur cassé donne 100 %. Au moins 20 fiches : une collecte incrémentale peut n'en relire que 2, et 1 manque sur 2 ne veut rien dire.
+- **Testé** : classe CSS des cartes renommée → alerte ; libellé « Downloads last month » renommé → « 25/25 fiches sans downloads ».
+- **Limite** : le scraper se termine quand même avec succès (code de sortie 0), donc le nettoyage démarre ensuite. Amélioration : un code de sortie 1 en cas d'alerte, pour arrêter la chaîne (lot 10).
 
 ## D25 – Cache des recherches dans Redis pendant 10 minutes (lot 7)
 
@@ -171,5 +223,14 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Cache d'une minute** (`st.cache_data`) : comme le script est relancé à chaque clic, ouvrir les modèles similaires referait sinon la recherche. Il s'ajoute au cache Redis (D25), qui accélère la réponse mais ne réduit pas le nombre de requêtes comptées par la limite (D26). Conséquence : après une réindexation, l'interface peut montrer l'ancien résultat pendant une minute au plus.
 - **Erreurs** : API arrêtée, index absent (503), limite atteinte (429) : un message dit quoi faire, avec un bouton « Réessayer ». Une erreur n'est jamais gardée en cache.
 - **Limite** : l'API voit une seule adresse IP, celle du conteneur `front`, donc tous les visiteurs partagent la limite de 60 recherches par minute. Suffisant pour une démonstration ; amélioration : transmettre l'adresse du visiteur (`X-Forwarded-For`) et que l'API ne l'accepte que de l'interface.
+
+## D33 – Toute la chaîne avec un seul `docker compose up` (lot 10)
+
+- **Décision** : trois services qui s'arrêtent après leur travail, `scraper` → `cleaner` → `indexer`, reliés par `depends_on` avec `service_completed_successfully` ; les services permanents (bases, API, interface) attendent que ceux dont ils dépendent soient sains (`service_healthy`). `indexer` exécute le même `scripts/reindex.py` qu'en local, dans une image où ses dépendances sont déjà installées.
+- **Justification** : l'ordre est garanti par Docker, sans script d'attente, et chaque étape peut être relancée seule (`docker compose up --no-deps indexer`). Si une étape échoue, la suivante ne démarre pas : l'index garde la dernière version correcte.
+- **L'interface n'attend pas la collecte** : elle démarre tout de suite et explique que l'index n'existe pas encore. Attendre 15 minutes devant une adresse qui ne répond pas ferait croire à une panne.
+- **Mise à jour** : relancer `docker compose up -d` refait la chaîne, avec une collecte incrémentale (D22). Pour une mise à jour régulière, il suffit de planifier cette commande sur la machine (cron, Planificateur de tâches). Alternative écartée : une boucle dans un conteneur, qui cacherait les échecs et ferait dépendre la fréquence d'un redémarrage.
+- **Alerte de changement du site (D24)** : elle n'arrête pas la chaîne. Une seule fiche vide suffit à la déclencher, et les fiches vides n'entrent de toute façon pas en base (D23) ; bloquer priverait l'index des autres fiches.
+- **Limites** : la première fois, `docker compose up -d` ne rend la main qu'à la fin de la collecte, et l'interrompre empêche les étapes suivantes de démarrer (le relancer suffit). Pendant une réindexation, l'index est supprimé puis reconstruit : la recherche est indisponible quelques secondes. Amélioration : construire un nouvel index, puis basculer un alias.
 
 *(À compléter au fil des lots.)*

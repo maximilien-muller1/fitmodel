@@ -106,7 +106,7 @@ def test_similar_index_absent_503(client):
     app.dependency_overrides[get_es] = lambda: FakeES(index_exists=False)
     response = client.get("/similar/organisation/inconnu")
     assert response.status_code == 503
-    assert "reindex" in response.json()["detail"]
+    assert "indexer" in response.json()["detail"]
 
 
 def test_similar_model_id_avec_une_barre(client):

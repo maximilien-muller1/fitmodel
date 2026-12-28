@@ -24,9 +24,9 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 - [x] Au moins 100 modèles collectés (≈ 300 avec les réglages par défaut)
 
 ### Lot 2 – MongoDB 🟢 (B)
-- [ ] Collections `raw` et `clean`, schéma documenté
-- [ ] Clé métier `model_id` + upsert (pas de doublons)
-- [ ] Index justifiés
+- [x] Collections `raw` et `clean`, schéma documenté (et imposé par un validateur MongoDB)
+- [x] Clé métier `model_id` + upsert (pas de doublons)
+- [x] Index justifiés
 
 ## Semaine du 15 décembre
 
@@ -42,17 +42,17 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 ## Vacances (22 décembre – 4 janvier)
 
 ### Lot 10 – Docker Compose complet 🟢 (B)
-- [ ] Services scraper, api, front ajoutés
-- [ ] `docker compose up` lance tout, sans étape manuelle
+- [x] Services scraper, api, front ajoutés
+- [x] `docker compose up` lance tout, sans étape manuelle
 
 ### Lot 3 – Nettoyage des données 🔵 (B)
-- [ ] Licences unifiées, dates en ISO, retrait du Markdown et des blocs de code
-- [ ] Gestion des champs manquants (valeurs par défaut ou marquage)
+- [x] Licences unifiées, dates en ISO, retrait du Markdown et des blocs de code
+- [x] Gestion des champs manquants (valeurs par défaut ou marquage)
 
 ### Lot 4 – Robustesse et incrémental 🔵🟣 (A)
-- [ ] Redis : modèles déjà vus + date de modification → la relance ne télécharge que les nouveautés
-- [ ] Gestion des 404 / 429, `DOWNLOAD_DELAY`, `AUTOTHROTTLE`
-- [ ] Détection d'un changement de structure du site : compteurs d'erreurs et logs, aucun document vide inséré
+- [x] Redis : modèles déjà vus + date de modification → la relance ne télécharge que les nouveautés
+- [x] Gestion des 404 / 429, `DOWNLOAD_DELAY`, `AUTOTHROTTLE`
+- [x] Détection d'un changement de structure du site : compteurs d'erreurs et logs, aucun document vide inséré
 
 ### Lot 7 – Redis côté API 🔵 (A)
 - [x] Cache des recherches avec TTL justifié

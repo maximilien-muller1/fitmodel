@@ -49,10 +49,22 @@ flowchart LR
 Prérequis : Docker Desktop.
 
 ```bash
-cp .env.example .env              # configuration locale (non versionnée)
-docker compose up -d              # démarre tous les services (le scraper lance une collecte d'environ 15 min)
-docker compose ps                 # vérifie que tout est "healthy"
+docker compose up -d              # construit les images et démarre tout, sans autre étape
+docker compose ps -a              # état de chaque service
+docker compose logs -f scraper    # suivre la première collecte
 ```
+
+L'interface est sur http://localhost:8501. Au premier lancement, la collecte d'environ 300 modèles dure environ 15 minutes, et `docker compose up -d` ne rend la main qu'à la fin de la chaîne : **le laisser tourner**, car l'interrompre empêche le nettoyage et l'indexation de démarrer. En attendant, l'interface indique que l'index n'existe pas encore. Pour un essai rapide (30 modèles, 1 à 2 minutes), voir `SCRAPER_TASKS` et `SCRAPER_MAX_PAGES_PER_TASK` dans [`.env.example`](.env.example), à copier en `.env` pour changer un réglage.
+
+Trois étapes s'enchaînent, chacune démarre quand la précédente a réussi, puis s'arrête :
+
+| Étape | Rôle |
+|---|---|
+| `scraper` | Hugging Face → MongoDB `raw` |
+| `cleaner` | MongoDB `raw` → MongoDB `clean` |
+| `indexer` | MongoDB `clean` → Elasticsearch, puis vide le cache des recherches |
+
+**Mettre les données à jour** : relancer `docker compose up -d`. Les trois étapes repartent, et seules les fiches nouvelles ou modifiées sont téléchargées. Un état `Exited (0)` est donc normal pour ces trois services. `docker compose down` arrête tout en gardant les données ; `docker compose down -v` les efface aussi.
 
 | Service | URL |
 |---|---|
@@ -90,6 +102,81 @@ Un document de `raw` :
 
 En fin de collecte, Scrapy affiche ses statistiques, dont nos compteurs `fitmodel/…` : erreurs HTTP par code et champs absents par champ (voir D9 dans [`docs/decisions.md`](docs/decisions.md)).
 
+### Collecte incrémentale et robustesse
+
+Redis retient la date de mise à jour de chaque modèle collecté (hash `fitmodel:last_modified`). À la relance, les pages de liste sont relues, mais une fiche dont la date n'a pas changé n'est pas retéléchargée : 30 fiches en 75 s au premier passage, 0 fiche en 3 s au second.
+
+```bash
+docker compose up scraper                                            # relance : seules les fiches nouvelles ou modifiées
+docker exec fitmodel-redis redis-cli HLEN fitmodel:last_modified      # nombre de modèles retenus par Redis
+SCRAPER_INCREMENTAL=false docker compose up scraper                  # tout retélécharger (après l'ajout d'un champ)
+```
+
+- **Sans Redis**, la collecte continue en entier, avec un avertissement, et sans doublon grâce à l'upsert.
+- **Aucune fiche vide** n'est enregistrée : une fiche sans texte, sans téléchargements et sans likes est écartée et comptée (`fitmodel/dropped/…`).
+- **Changement du site** : en fin de collecte, un ERROR « Le site a probablement changé de structure » signale une première page de liste sans carte, une fiche vide écartée, ou un champ absent de plus de la moitié des fiches (sur au moins 20).
+
+Choix et limites : D22 à D24 dans [`docs/decisions.md`](docs/decisions.md).
+
+## Stockage (MongoDB)
+
+Base `fitmodel`, deux collections décrites dans [`scraper/fitmodel_scraper/storage.py`](scraper/fitmodel_scraper/storage.py) (schémas et index commentés) :
+
+| Collection | Contenu | Schéma (validateur MongoDB) |
+|---|---|---|
+| `raw` | la fiche telle que scrapée (texte brut : « 1.65k », « 0.4B params ») | **souple** : `model_id`, `url`, `task`, `scraped_at` obligatoires, tout autre champ accepté |
+| `clean` | la fiche nettoyée, copiée ensuite dans Elasticsearch | **strict** : types imposés, aucun champ inconnu (aligné sur le mapping de l'index) |
+
+Les collections, leurs schémas et leurs index sont créés au démarrage du scraper (et du nettoyage), ou à la main :
+
+```bash
+cd scraper && uv run python -m fitmodel_scraper.storage    # crée ou met à jour les collections, sans toucher aux documents
+docker exec fitmodel-mongo mongosh fitmodel --quiet --eval 'db.getCollectionInfos({name: "clean"})[0].options.validator'   # voir le schéma
+docker exec fitmodel-mongo mongosh fitmodel --quiet --eval 'db.clean.insertOne({model_id: "x"})'   # refusé : "Document failed validation"
+```
+
+Un document de `clean` :
+
+| Champ | Type | Obligatoire | Exemple |
+|---|---|---|---|
+| `model_id`, `name` | texte | oui | `facebook/bart-large-cnn`, `bart-large-cnn` |
+| `author` | texte | non (modèles sans organisation) | `facebook` |
+| `task` | texte | oui | `summarization` |
+| `license` | texte unifié, `unknown` si non déclarée | oui | `mit` |
+| `languages`, `libraries`, `datasets` | listes de textes (vides si rien de déclaré) | oui | `["en"]` |
+| `downloads`, `likes` | entiers ≥ 0 | non | `1020740`, `1650` |
+| `params_billions` | décimal ≥ 0 | non | `0.4` |
+| `last_modified` | date (type date de MongoDB) | non | `2024-02-13T18:02:05Z` |
+| `description` | texte de la fiche, sans Markdown ni code | non | |
+| `url` | texte | oui | `https://huggingface.co/facebook/bart-large-cnn` |
+| `cleaned_at`, `missing_fields` | date, liste de textes | non | suivi du nettoyage (non indexés dans Elasticsearch) |
+
+**Index** : un seul par collection, unique sur `model_id` (pas de doublon, et c'est lui que chaque upsert utilise). Aucun autre : les recherches et les filtres passent par Elasticsearch, et MongoDB n'est lu qu'en entier (nettoyage, réindexation). Justification : D15.
+
+Tests du stockage sur une vraie base (ignorés si MongoDB ne tourne pas) : `docker compose up -d mongo`, puis `cd scraper && uv run pytest`.
+
+## Nettoyage (`raw` → `clean`)
+
+Le service `cleaner` démarre tout seul quand la collecte est terminée (`docker compose up`). Il relit toute la collection `raw` et réécrit chaque modèle dans `clean` (remplacement + upsert sur `model_id`) : on peut corriger une règle et relancer sans re-scraper, sans doublon. Les règles sont dans [`scraper/fitmodel_scraper/cleaning.py`](scraper/fitmodel_scraper/cleaning.py) (fonctions pures, testées une par une).
+
+```bash
+docker compose up cleaner                     # relancer le nettoyage seul
+docker compose logs cleaner                   # bilan : fiches nettoyées, échecs, champs absents
+cd scraper && uv run python -m fitmodel_scraper.clean    # sans Docker (Mongo doit tourner)
+```
+
+| Champ `raw` | Champ `clean` | Règle |
+|---|---|---|
+| `downloads` « 1,020,740 », `likes` « 1.65k » | entiers `1020740`, `1650` | séparateurs retirés, suffixes k / M / B convertis |
+| `model_size` « 0.4B params », « 137M params » | `params_billions` `0.4`, `0.137` | converti en milliards de paramètres |
+| `last_modified` « 2024-02-13T18:02:05 » | date `2024-02-13T18:02:05Z` | date MongoDB, en UTC |
+| `tags.license` « Apache 2.0 », « MIT », rien | `license` `apache-2.0`, `mit`, `unknown` | minuscules, tirets, variantes regroupées |
+| `tags.language`, `tags.library`, `tags.dataset` | `languages`, `libraries`, `datasets` | sans doublon ni valeur vide (langues et librairies en minuscules) |
+| `card_html` | `description` | texte sans blocs de code (`<pre>`) ni restes de Markdown |
+| `model_id` | `author`, `name` | découpé sur le `/` |
+
+**Champs manquants** : un champ facultatif absent ou illisible n'est **pas inventé** (pas de « 0 téléchargement ») : il est absent du document et listé dans `missing_fields`, comme une licence non déclarée (`license: "unknown"`). Le bilan du nettoyage affiche le nombre de fiches par champ manquant. Justifications : D16 à D18.
+
 ## Structure du dépôt
 
 ```
@@ -98,7 +185,7 @@ En fin de collecte, Scrapy affiche ses statistiques, dont nos compteurs `fitmode
 ├── scraper/               # projet Scrapy (spiders, pipelines, nettoyage)
 ├── api/                   # API FastAPI
 ├── front/                 # interface web
-├── scripts/               # scripts utilitaires (réindexation ES, test de faisabilité…)
+├── scripts/               # réindexation Elasticsearch (service indexer), test de faisabilité…
 ├── docs/                  # décisions techniques, notes d'architecture
 ├── ROADMAP.md             # découpage en lots et avancement
 └── CONTRIBUTING.md        # règles de travail en binôme
@@ -109,7 +196,8 @@ En fin de collecte, Scrapy affiche ses statistiques, dont nos compteurs `fitmode
 L'index `models` est une copie cherchable de la collection Mongo `clean`. Son mapping (le type de chaque champ, commenté) est dans [`scripts/reindex.py`](scripts/reindex.py) ; les choix sont justifiés dans `docs/decisions.md` (D12, D13).
 
 ```bash
-uv run scripts/reindex.py                  # supprime l'index et le reconstruit depuis clean, sans re-scraper
+docker compose up --no-deps indexer        # supprime l'index et le reconstruit depuis clean, sans re-scraper
+uv run scripts/reindex.py                  # la même chose sans Docker
 curl -s localhost:9200/models/_count       # nombre de documents indexés
 curl -s "localhost:9200/models/_search?q=description:summarizing&pretty"    # recherche plein texte
 curl -s -XPOST localhost:9200/models/_analyze -H 'Content-Type: application/json' -d '{"field": "description", "text": "Summarizing engineers"}'    # ce que l'analyzer fait des mots
@@ -121,22 +209,11 @@ Pour essayer avant que `clean` soit rempli par le nettoyage (lot 3), on peut y c
 docker exec -i fitmodel-mongo mongoimport --db fitmodel --collection clean --jsonArray --mode upsert --upsertFields model_id < scripts/exemples_clean.json
 ```
 
-Format attendu d'un document `clean` (proposition, à valider avec les lots 2 et 3) :
-
-| Champ | Type | Exemple |
-|---|---|---|
-| `model_id`, `author`, `name` | texte | `facebook/bart-large-cnn`, `facebook`, `bart-large-cnn` |
-| `task`, `license` | texte | `summarization`, `mit` |
-| `languages`, `libraries`, `datasets` | listes de textes | `["en"]` |
-| `downloads`, `likes` | entiers | `1020740`, `1650` |
-| `params_billions` | décimal, ou absent si inconnu | `0.4` |
-| `last_modified` | date ISO | `2024-02-13T18:02:05Z` |
-| `description` | texte de la fiche, sans Markdown ni code | |
-| `url` | texte | `https://huggingface.co/facebook/bart-large-cnn` |
+Le format d'un document `clean` est décrit dans la section [Stockage (MongoDB)](#stockage-mongodb) : MongoDB refuse tout document qui ne le respecte pas.
 
 ## API de recherche (FastAPI)
 
-Le service `api` démarre avec `docker compose up` et cherche dans l'index Elasticsearch `models` (à remplir avec `uv run scripts/reindex.py`). Code : [`api/fitmodel_api/`](api/fitmodel_api/) (`search.py` construit la requête Elasticsearch, `main.py` définit les routes). La documentation interactive, générée par FastAPI, permet d'essayer chaque route : http://localhost:8000/docs.
+Le service `api` démarre avec `docker compose up` et cherche dans l'index Elasticsearch `models` (rempli par le service `indexer`). Code : [`api/fitmodel_api/`](api/fitmodel_api/) (`search.py` construit la requête Elasticsearch, `main.py` définit les routes). La documentation interactive, générée par FastAPI, permet d'essayer chaque route : http://localhost:8000/docs.
 
 | Route | Rôle |
 |---|---|
@@ -164,7 +241,7 @@ curl -s localhost:8000/health
 
 La réponse contient `total`, les `results` de la page (avec `highlight` : nom et extraits de la description, mots trouvés entourés de `<mark>`) et `facets` : pour chaque filtre, les valeurs et leur nombre de modèles. Le compteur d'un filtre ignore ses propres valeurs choisies (facettes « disjonctives », D20) : avec `license=mit`, le compteur des licences continue d'afficher `apache-2.0 (35)` pour pouvoir l'ajouter.
 
-Tests (dans `api/`) : `uv run pytest` (43 tests sans Elasticsearch, dont 10 sur le cache et la limite de requêtes avec un faux Redis en mémoire ; 15 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
+Tests (dans `api/`) : `uv run pytest` (44 tests sans Elasticsearch, dont 10 sur le cache et la limite de requêtes avec un faux Redis en mémoire ; 15 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
 
 ### Pertinence et fonctions avancées (Elasticsearch)
 

@@ -4,6 +4,7 @@ Lancement : `uv run uvicorn fitmodel_api.main:app --reload` (dossier api/), ou l
 Documentation interactive générée par FastAPI : http://localhost:8000/docs
 """
 
+import logging
 import os
 from datetime import date, datetime
 from enum import StrEnum
@@ -12,6 +13,7 @@ from typing import Annotated
 from elasticsearch import ApiError, Elasticsearch, NotFoundError
 from elasticsearch import ConnectionError as ESConnectionError
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from fitmodel_api.redis_store import RateLimiter, SearchCache, cache_key, connect_redis
@@ -36,11 +38,25 @@ SEARCH_CACHE_TTL_SECONDS = int(os.getenv("SEARCH_CACHE_TTL_SECONDS", "600"))
 # Nombre maximum de recherches par minute et par adresse IP (justification : D26)
 RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))
 
+# Journal d'uvicorn : ses messages apparaissent dans `docker compose logs api`
+logger = logging.getLogger("uvicorn.error")
+
 app = FastAPI(
     title="Fitmodel API",
     description="Recherche de modèles d'IA générative open source, à partir des fiches Hugging Face.",
     version="0.1.0",
 )
+
+
+@app.exception_handler(ApiError)
+def elasticsearch_error(_request, error: ApiError):
+    """Erreur d'Elasticsearch qu'aucune route n'a traitée (requête refusée, surcharge…) : un message clair, pas une 500.
+
+    502 (Bad Gateway) : notre API fonctionne, c'est le service qu'elle interroge qui a répondu une erreur.
+    """
+    logger.error("Erreur Elasticsearch : %s", error)
+    return JSONResponse({"detail": f"Elasticsearch a répondu une erreur {error.status_code}"}, status_code=502)
+
 
 # Un seul client pour toute l'application : il garde ses connexions ouvertes entre deux requêtes
 _es = Elasticsearch(ES_URL, request_timeout=10)
@@ -71,6 +87,15 @@ def get_cache() -> SearchCache:
 def get_limiter() -> RateLimiter:
     """Limite de requêtes par adresse IP (remplacée par une limite sur un faux Redis dans les tests)."""
     return _limiter
+
+
+def missing_index(index: str) -> HTTPException:
+    """Erreur 503 quand l'index n'existe pas : le plus souvent, la première collecte n'est pas terminée."""
+    return HTTPException(
+        503,
+        f"l'index '{index}' n'existe pas encore. La première collecte dure environ 15 minutes "
+        "(`docker compose ps -a` montre où elle en est) ; `docker compose up --no-deps indexer` le reconstruit.",
+    )
 
 
 # --- Format des réponses (affiché dans /docs) ---
@@ -149,7 +174,7 @@ def health(es: Annotated[Elasticsearch, Depends(get_es)], index: Annotated[str, 
     try:
         count = es.count(index=index)["count"]
     except NotFoundError:
-        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+        raise missing_index(index) from None
     except (ESConnectionError, ApiError):
         raise HTTPException(503, "Elasticsearch ne répond pas") from None
     return {"status": "ok", "index": index, "documents": count}
@@ -208,7 +233,7 @@ def search(
     try:
         response = es.search(index=index, **build_search_body(params))
     except NotFoundError:
-        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+        raise missing_index(index) from None
     except ESConnectionError:
         raise HTTPException(503, "Elasticsearch ne répond pas") from None
     result = format_response(response.body, params)
@@ -234,7 +259,7 @@ def suggest(
     try:
         response = es.search(index=index, **build_suggest_body(q, size))
     except NotFoundError:
-        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+        raise missing_index(index) from None
     except ESConnectionError:
         raise HTTPException(503, "Elasticsearch ne répond pas") from None
     return format_suggestions(response.body)
@@ -253,11 +278,11 @@ def similar(
         if not es.exists(index=index, id=model_id):
             # exists répond aussi False quand l'index entier est absent : ne pas accuser le modèle à tort
             if not es.indices.exists(index=index):
-                raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`")
+                raise missing_index(index)
             raise HTTPException(404, f"Modèle inconnu : {model_id}")
         response = es.search(index=index, **build_similar_body(index, model_id, size))
     except NotFoundError:
-        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+        raise missing_index(index) from None
     except ESConnectionError:
         raise HTTPException(503, "Elasticsearch ne répond pas") from None
     return {"model_id": model_id, "similar": format_similar(response.body)}

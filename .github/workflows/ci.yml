@@ -22,18 +22,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: Valider docker-compose.yml
         run: docker compose config -q      # erreur si le fichier est invalide
-      - name: Construire les images du scraper, de l'API et de l'interface
-        run: docker compose build scraper api front   # vérifie que les Dockerfile fonctionnent (le scraper n'est pas lancé
+      - name: Construire toutes nos images (scraper et cleaner, indexer, API, interface)
+        run: docker compose build               # vérifie que les Dockerfile fonctionnent (le scraper n'est pas lancé
                                                 # en CI : il interrogerait Hugging Face à chaque PR)
       - name: Démarrer les bases de données et attendre qu'elles soient saines
         run: docker compose up -d --wait mongo redis elasticsearch   # --wait : échoue si un service n'est pas "healthy"
       - name: Vérifier Elasticsearch
         run: curl -fsS http://localhost:9200
       - uses: astral-sh/setup-uv@v5        # uv, pour lancer le script de réindexation
+      - name: Collections, schémas et index MongoDB (lot 2)
+        working-directory: scraper
+        run: |
+          uv run python -m fitmodel_scraper.storage                               # crée raw et clean avec leur schéma
+          ! docker exec fitmodel-mongo mongosh fitmodel --quiet --eval 'db.clean.insertOne({model_id: "x"})'   # refusé par le schéma
       - name: Réindexation de test (5 documents d'exemple dans clean)
         run: |
           docker exec -i fitmodel-mongo mongoimport --db fitmodel --collection clean --jsonArray < scripts/exemples_clean.json
-          uv run scripts/reindex.py                                               # échoue si un document est refusé
+          docker compose run --rm --no-deps indexer                               # échoue si un document est refusé (--no-deps : sans collecte)
           curl -fsS http://localhost:9200/models/_count | grep -q '"count":5'     # les 5 documents sont dans l'index
           curl -fsS "http://localhost:9200/models/_search?q=description:summarizing" | grep -q bart-large-cnn   # analyzer anglais
       - name: API (lot 6) dans son conteneur, sur l'index réindexé
@@ -55,6 +60,11 @@ jobs:
 
   tests:                                   # tests automatiques du scraper, sur des pages enregistrées (sans Internet)
     runs-on: ubuntu-latest
+    services:                              # un MongoDB pour les tests du stockage (tests/test_storage.py)
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
     defaults:
       run:
         working-directory: scraper         # les commandes s'exécutent dans le dossier du scraper
