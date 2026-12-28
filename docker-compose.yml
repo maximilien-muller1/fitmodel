@@ -66,10 +66,14 @@ services:
       - SCRAPER_TASKS=${SCRAPER_TASKS:-text-generation,summarization,feature-extraction,text-classification,question-answering}
       - SCRAPER_MAX_PAGES_PER_TASK=${SCRAPER_MAX_PAGES_PER_TASK:-2}   # 2 pages x 5 tâches x 30 modèles ≈ 300 modèles
       - DOWNLOAD_DELAY=${DOWNLOAD_DELAY:-2}
+      - REDIS_URL=redis://redis:6379/0     # mémoire des modèles déjà collectés (collecte incrémentale, lot 4)
+      - SCRAPER_INCREMENTAL=${SCRAPER_INCREMENTAL:-true}
     depends_on:
       mongo:
         condition: service_healthy         # attend que Mongo réponde avant de commencer la collecte
-    restart: "no"                          # une collecte complète puis arrêt (relance incrémentale : lot 4)
+      redis:
+        condition: service_healthy         # et que Redis réponde (sans lui, la collecte serait complète)
+    restart: "no"                          # une collecte puis arrêt ; relance régulière de toute la chaîne : lot 10
 
   # --- À ajouter dans les lots suivants ---
   # api:       (lot 6)  build: ./api       → dépend de elasticsearch + redis

@@ -109,4 +109,23 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Justification** : chaque index doit servir une requête réelle. Ici, MongoDB ne fait que trois choses : retrouver un modèle par `model_id` (chaque upsert, d'où l'index, qui interdit aussi les doublons : D4), lire `raw` en entier (nettoyage) et lire `clean` en entier (réindexation). Les recherches et filtres de l'application (tâche, licence, taille, popularité) passent par Elasticsearch. Un index sur `task` ou `downloads` dans Mongo ne serait utilisé par aucune requête et ralentirait chaque écriture.
 - **À revoir si** une requête MongoDB filtrée apparaît (par exemple « fiches scrapées depuis hier » pour un nettoyage incrémental : index sur `scraped_at`).
 
-*(À compléter au fil des lots : types du mapping, TTL du cache, stratégie incrémentale…)*
+## D22 – Collecte incrémentale : Redis retient la date de mise à jour de chaque modèle (lot 4)
+
+- **Décision** : un hash Redis `fitmodel:last_modified` associe chaque `model_id` à la date lue sur sa carte de la page de liste. Sur chaque page de liste, une seule requête `HMGET` donne les dates connues des 30 modèles ; une fiche dont la date n'a pas changé n'est pas retéléchargée (compteur `fitmodel/skipped_unchanged`). La date n'est enregistrée qu'après l'écriture réussie dans Mongo : `RedisSeenPipeline` est placé après `MongoRawPipeline`.
+- **Justification** : la date est sur la page de liste (D7), donc connue avant d'ouvrir la fiche ; une relance ne coûte que les pages de liste (mesuré : 30 fiches en 75 s, puis 0 fiche en 3 s). Un hash plutôt qu'un simple ensemble d'URLs déjà vues : on repère aussi les fiches **modifiées**, pas seulement les nouvelles.
+- **Si Redis tombe** : un avertissement, et la collecte continue en entier ; l'upsert sur `model_id` évite les doublons. Redis n'est qu'une mémoire de travail, Mongo reste la référence.
+- **Limites** : les pages de liste sont toujours relues ; les téléchargements et likes d'un modèle inchangé ne sont pas rafraîchis (amélioration : une collecte complète périodique avec `SCRAPER_INCREMENTAL=false`) ; si Redis perd ses données, la collecte suivante est complète (amélioration : reconstruire la mémoire depuis `raw`).
+
+## D23 – Aucun document vide en base (lot 4)
+
+- **Décision** : `ValidationPipeline`, avant l'écriture, écarte une fiche sans `model_id`, ou sans aucun des champs presque toujours présents sur une fiche (texte, téléchargements, likes). Elle est comptée (`fitmodel/dropped/…`), et comme elle n'atteint pas Redis, elle sera retentée à la collecte suivante.
+- **Justification** : une page vide est une page qui n'est pas une fiche, ou un site qui a changé ; l'insérer polluerait `raw`, puis `clean` et l'index. Une fiche à qui il ne manque que le texte reste gardée (13 modèles sur 300 n'en ont pas).
+
+## D24 – Alerte de changement du site en fin de collecte (lot 4)
+
+- **Décision** : à la fermeture du spider (`closed`), un ERROR « Le site a probablement changé de structure » et le compteur `fitmodel/alert` quand une première page de liste ne contient aucune carte, quand au moins une fiche vide a été écartée, ou quand, sur au moins 20 fiches, plus de 50 % n'ont pas un champ.
+- **Justification des seuils** : manques normaux mesurés sur 300 fiches (taille 30 %, licence 21 %, texte 4 %, autres 0 %), alors qu'un sélecteur cassé donne 100 %. Au moins 20 fiches : une collecte incrémentale peut n'en relire que 2, et 1 manque sur 2 ne veut rien dire.
+- **Testé** : classe CSS des cartes renommée → alerte ; libellé « Downloads last month » renommé → « 25/25 fiches sans downloads ».
+- **Limite** : le scraper se termine quand même avec succès (code de sortie 0), donc le nettoyage démarre ensuite. Amélioration : un code de sortie 1 en cas d'alerte, pour arrêter la chaîne (lot 10).
+
+*(À compléter au fil des lots : TTL du cache, rate limiting…)*

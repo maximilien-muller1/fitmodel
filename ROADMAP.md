@@ -50,9 +50,9 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 - [ ] Gestion des champs manquants (valeurs par défaut ou marquage)
 
 ### Lot 4 – Robustesse et incrémental 🔵🟣 (A)
-- [ ] Redis : modèles déjà vus + date de modification → la relance ne télécharge que les nouveautés
-- [ ] Gestion des 404 / 429, `DOWNLOAD_DELAY`, `AUTOTHROTTLE`
-- [ ] Détection d'un changement de structure du site : compteurs d'erreurs et logs, aucun document vide inséré
+- [x] Redis : modèles déjà vus + date de modification → la relance ne télécharge que les nouveautés
+- [x] Gestion des 404 / 429, `DOWNLOAD_DELAY`, `AUTOTHROTTLE`
+- [x] Détection d'un changement de structure du site : compteurs d'erreurs et logs, aucun document vide inséré
 
 ### Lot 7 – Redis côté API 🔵 (A)
 - [ ] Cache des recherches avec TTL justifié
