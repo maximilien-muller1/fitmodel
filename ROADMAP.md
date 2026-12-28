@@ -42,8 +42,8 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 ## Vacances (22 décembre – 4 janvier)
 
 ### Lot 10 – Docker Compose complet 🟢 (B)
-- [ ] Services scraper, api, front ajoutés
-- [ ] `docker compose up` lance tout, sans étape manuelle
+- [x] Services scraper, api, front ajoutés
+- [x] `docker compose up` lance tout, sans étape manuelle
 
 ### Lot 3 – Nettoyage des données 🔵 (B)
 - [x] Licences unifiées, dates en ISO, retrait du Markdown et des blocs de code

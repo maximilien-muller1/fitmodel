@@ -224,4 +224,13 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Erreurs** : API arrêtée, index absent (503), limite atteinte (429) : un message dit quoi faire, avec un bouton « Réessayer ». Une erreur n'est jamais gardée en cache.
 - **Limite** : l'API voit une seule adresse IP, celle du conteneur `front`, donc tous les visiteurs partagent la limite de 60 recherches par minute. Suffisant pour une démonstration ; amélioration : transmettre l'adresse du visiteur (`X-Forwarded-For`) et que l'API ne l'accepte que de l'interface.
 
-*(À compléter au fil des lots : TTL du cache, rate limiting…)*
+## D33 – Toute la chaîne avec un seul `docker compose up` (lot 10)
+
+- **Décision** : trois services qui s'arrêtent après leur travail, `scraper` → `cleaner` → `indexer`, reliés par `depends_on` avec `service_completed_successfully` ; les services permanents (bases, API, interface) attendent que ceux dont ils dépendent soient sains (`service_healthy`). `indexer` exécute le même `scripts/reindex.py` qu'en local, dans une image où ses dépendances sont déjà installées.
+- **Justification** : l'ordre est garanti par Docker, sans script d'attente, et chaque étape peut être relancée seule (`docker compose up --no-deps indexer`). Si une étape échoue, la suivante ne démarre pas : l'index garde la dernière version correcte.
+- **L'interface n'attend pas la collecte** : elle démarre tout de suite et explique que l'index n'existe pas encore. Attendre 15 minutes devant une adresse qui ne répond pas ferait croire à une panne.
+- **Mise à jour** : relancer `docker compose up -d` refait la chaîne, avec une collecte incrémentale (D22). Pour une mise à jour régulière, il suffit de planifier cette commande sur la machine (cron, Planificateur de tâches). Alternative écartée : une boucle dans un conteneur, qui cacherait les échecs et ferait dépendre la fréquence d'un redémarrage.
+- **Alerte de changement du site (D24)** : elle n'arrête pas la chaîne. Une seule fiche vide suffit à la déclencher, et les fiches vides n'entrent de toute façon pas en base (D23) ; bloquer priverait l'index des autres fiches.
+- **Limites** : la première fois, `docker compose up -d` ne rend la main qu'à la fin de la collecte, et l'interrompre empêche les étapes suivantes de démarrer (le relancer suffit). Pendant une réindexation, l'index est supprimé puis reconstruit : la recherche est indisponible quelques secondes. Amélioration : construire un nouvel index, puis basculer un alias.
+
+*(À compléter au fil des lots.)*

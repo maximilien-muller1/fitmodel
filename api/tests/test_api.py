@@ -83,7 +83,7 @@ def test_index_absent_503(client):
     response = client.get("/search")
     app.dependency_overrides.clear()
     assert response.status_code == 503
-    assert "reindex" in response.json()["detail"]
+    assert "indexer" in response.json()["detail"]
 
 
 def test_elasticsearch_injoignable_503(client):

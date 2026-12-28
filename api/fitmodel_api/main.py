@@ -89,6 +89,15 @@ def get_limiter() -> RateLimiter:
     return _limiter
 
 
+def missing_index(index: str) -> HTTPException:
+    """Erreur 503 quand l'index n'existe pas : le plus souvent, la première collecte n'est pas terminée."""
+    return HTTPException(
+        503,
+        f"l'index '{index}' n'existe pas encore. La première collecte dure environ 15 minutes "
+        "(`docker compose ps -a` montre où elle en est) ; `docker compose up --no-deps indexer` le reconstruit.",
+    )
+
+
 # --- Format des réponses (affiché dans /docs) ---
 
 
@@ -165,7 +174,7 @@ def health(es: Annotated[Elasticsearch, Depends(get_es)], index: Annotated[str, 
     try:
         count = es.count(index=index)["count"]
     except NotFoundError:
-        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+        raise missing_index(index) from None
     except (ESConnectionError, ApiError):
         raise HTTPException(503, "Elasticsearch ne répond pas") from None
     return {"status": "ok", "index": index, "documents": count}
@@ -224,7 +233,7 @@ def search(
     try:
         response = es.search(index=index, **build_search_body(params))
     except NotFoundError:
-        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+        raise missing_index(index) from None
     except ESConnectionError:
         raise HTTPException(503, "Elasticsearch ne répond pas") from None
     result = format_response(response.body, params)
@@ -250,7 +259,7 @@ def suggest(
     try:
         response = es.search(index=index, **build_suggest_body(q, size))
     except NotFoundError:
-        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+        raise missing_index(index) from None
     except ESConnectionError:
         raise HTTPException(503, "Elasticsearch ne répond pas") from None
     return format_suggestions(response.body)
@@ -269,11 +278,11 @@ def similar(
         if not es.exists(index=index, id=model_id):
             # exists répond aussi False quand l'index entier est absent : ne pas accuser le modèle à tort
             if not es.indices.exists(index=index):
-                raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`")
+                raise missing_index(index)
             raise HTTPException(404, f"Modèle inconnu : {model_id}")
         response = es.search(index=index, **build_similar_body(index, model_id, size))
     except NotFoundError:
-        raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`") from None
+        raise missing_index(index) from None
     except ESConnectionError:
         raise HTTPException(503, "Elasticsearch ne répond pas") from None
     return {"model_id": model_id, "similar": format_similar(response.body)}

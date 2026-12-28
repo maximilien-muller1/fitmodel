@@ -49,10 +49,22 @@ flowchart LR
 Prérequis : Docker Desktop.
 
 ```bash
-cp .env.example .env              # configuration locale (non versionnée)
-docker compose up -d              # démarre tous les services (le scraper lance une collecte d'environ 15 min)
-docker compose ps                 # vérifie que tout est "healthy"
+docker compose up -d              # construit les images et démarre tout, sans autre étape
+docker compose ps -a              # état de chaque service
+docker compose logs -f scraper    # suivre la première collecte
 ```
+
+L'interface est sur http://localhost:8501. Au premier lancement, la collecte d'environ 300 modèles dure environ 15 minutes, et `docker compose up -d` ne rend la main qu'à la fin de la chaîne : **le laisser tourner**, car l'interrompre empêche le nettoyage et l'indexation de démarrer. En attendant, l'interface indique que l'index n'existe pas encore. Pour un essai rapide (30 modèles, 1 à 2 minutes), voir `SCRAPER_TASKS` et `SCRAPER_MAX_PAGES_PER_TASK` dans [`.env.example`](.env.example), à copier en `.env` pour changer un réglage.
+
+Trois étapes s'enchaînent, chacune démarre quand la précédente a réussi, puis s'arrête :
+
+| Étape | Rôle |
+|---|---|
+| `scraper` | Hugging Face → MongoDB `raw` |
+| `cleaner` | MongoDB `raw` → MongoDB `clean` |
+| `indexer` | MongoDB `clean` → Elasticsearch, puis vide le cache des recherches |
+
+**Mettre les données à jour** : relancer `docker compose up -d`. Les trois étapes repartent, et seules les fiches nouvelles ou modifiées sont téléchargées. Un état `Exited (0)` est donc normal pour ces trois services. `docker compose down` arrête tout en gardant les données ; `docker compose down -v` les efface aussi.
 
 | Service | URL |
 |---|---|
@@ -173,7 +185,7 @@ cd scraper && uv run python -m fitmodel_scraper.clean    # sans Docker (Mongo do
 ├── scraper/               # projet Scrapy (spiders, pipelines, nettoyage)
 ├── api/                   # API FastAPI
 ├── front/                 # interface web
-├── scripts/               # scripts utilitaires (réindexation ES, test de faisabilité…)
+├── scripts/               # réindexation Elasticsearch (service indexer), test de faisabilité…
 ├── docs/                  # décisions techniques, notes d'architecture
 ├── ROADMAP.md             # découpage en lots et avancement
 └── CONTRIBUTING.md        # règles de travail en binôme
@@ -184,7 +196,8 @@ cd scraper && uv run python -m fitmodel_scraper.clean    # sans Docker (Mongo do
 L'index `models` est une copie cherchable de la collection Mongo `clean`. Son mapping (le type de chaque champ, commenté) est dans [`scripts/reindex.py`](scripts/reindex.py) ; les choix sont justifiés dans `docs/decisions.md` (D12, D13).
 
 ```bash
-uv run scripts/reindex.py                  # supprime l'index et le reconstruit depuis clean, sans re-scraper
+docker compose up --no-deps indexer        # supprime l'index et le reconstruit depuis clean, sans re-scraper
+uv run scripts/reindex.py                  # la même chose sans Docker
 curl -s localhost:9200/models/_count       # nombre de documents indexés
 curl -s "localhost:9200/models/_search?q=description:summarizing&pretty"    # recherche plein texte
 curl -s -XPOST localhost:9200/models/_analyze -H 'Content-Type: application/json' -d '{"field": "description", "text": "Summarizing engineers"}'    # ce que l'analyzer fait des mots
@@ -200,7 +213,7 @@ Le format d'un document `clean` est décrit dans la section [Stockage (MongoDB)]
 
 ## API de recherche (FastAPI)
 
-Le service `api` démarre avec `docker compose up` et cherche dans l'index Elasticsearch `models` (à remplir avec `uv run scripts/reindex.py`). Code : [`api/fitmodel_api/`](api/fitmodel_api/) (`search.py` construit la requête Elasticsearch, `main.py` définit les routes). La documentation interactive, générée par FastAPI, permet d'essayer chaque route : http://localhost:8000/docs.
+Le service `api` démarre avec `docker compose up` et cherche dans l'index Elasticsearch `models` (rempli par le service `indexer`). Code : [`api/fitmodel_api/`](api/fitmodel_api/) (`search.py` construit la requête Elasticsearch, `main.py` définit les routes). La documentation interactive, générée par FastAPI, permet d'essayer chaque route : http://localhost:8000/docs.
 
 | Route | Rôle |
 |---|---|
@@ -228,7 +241,7 @@ curl -s localhost:8000/health
 
 La réponse contient `total`, les `results` de la page (avec `highlight` : nom et extraits de la description, mots trouvés entourés de `<mark>`) et `facets` : pour chaque filtre, les valeurs et leur nombre de modèles. Le compteur d'un filtre ignore ses propres valeurs choisies (facettes « disjonctives », D20) : avec `license=mit`, le compteur des licences continue d'afficher `apache-2.0 (35)` pour pouvoir l'ajouter.
 
-Tests (dans `api/`) : `uv run pytest` (43 tests sans Elasticsearch, dont 10 sur le cache et la limite de requêtes avec un faux Redis en mémoire ; 15 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
+Tests (dans `api/`) : `uv run pytest` (44 tests sans Elasticsearch, dont 10 sur le cache et la limite de requêtes avec un faux Redis en mémoire ; 15 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
 
 ### Pertinence et fonctions avancées (Elasticsearch)
 
