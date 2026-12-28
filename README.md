@@ -90,6 +90,59 @@ Un document de `raw` :
 
 En fin de collecte, Scrapy affiche ses statistiques, dont nos compteurs `fitmodel/…` : erreurs HTTP par code et champs absents par champ (voir D9 dans [`docs/decisions.md`](docs/decisions.md)).
 
+### Collecte incrémentale et robustesse
+
+Redis retient la date de mise à jour de chaque modèle collecté (hash `fitmodel:last_modified`). À la relance, les pages de liste sont relues, mais une fiche dont la date n'a pas changé n'est pas retéléchargée : 30 fiches en 75 s au premier passage, 0 fiche en 3 s au second.
+
+```bash
+docker compose up scraper                                            # relance : seules les fiches nouvelles ou modifiées
+docker exec fitmodel-redis redis-cli HLEN fitmodel:last_modified      # nombre de modèles retenus par Redis
+SCRAPER_INCREMENTAL=false docker compose up scraper                  # tout retélécharger (après l'ajout d'un champ)
+```
+
+- **Sans Redis**, la collecte continue en entier, avec un avertissement, et sans doublon grâce à l'upsert.
+- **Aucune fiche vide** n'est enregistrée : une fiche sans texte, sans téléchargements et sans likes est écartée et comptée (`fitmodel/dropped/…`).
+- **Changement du site** : en fin de collecte, un ERROR « Le site a probablement changé de structure » signale une première page de liste sans carte, une fiche vide écartée, ou un champ absent de plus de la moitié des fiches (sur au moins 20).
+
+Choix et limites : D22 à D24 dans [`docs/decisions.md`](docs/decisions.md).
+
+## Stockage (MongoDB)
+
+Base `fitmodel`, deux collections décrites dans [`scraper/fitmodel_scraper/storage.py`](scraper/fitmodel_scraper/storage.py) (schémas et index commentés) :
+
+| Collection | Contenu | Schéma (validateur MongoDB) |
+|---|---|---|
+| `raw` | la fiche telle que scrapée (texte brut : « 1.65k », « 0.4B params ») | **souple** : `model_id`, `url`, `task`, `scraped_at` obligatoires, tout autre champ accepté |
+| `clean` | la fiche nettoyée, copiée ensuite dans Elasticsearch | **strict** : types imposés, aucun champ inconnu (aligné sur le mapping de l'index) |
+
+Les collections, leurs schémas et leurs index sont créés au démarrage du scraper (et du nettoyage), ou à la main :
+
+```bash
+cd scraper && uv run python -m fitmodel_scraper.storage    # crée ou met à jour les collections, sans toucher aux documents
+docker exec fitmodel-mongo mongosh fitmodel --quiet --eval 'db.getCollectionInfos({name: "clean"})[0].options.validator'   # voir le schéma
+docker exec fitmodel-mongo mongosh fitmodel --quiet --eval 'db.clean.insertOne({model_id: "x"})'   # refusé : "Document failed validation"
+```
+
+Un document de `clean` :
+
+| Champ | Type | Obligatoire | Exemple |
+|---|---|---|---|
+| `model_id`, `name` | texte | oui | `facebook/bart-large-cnn`, `bart-large-cnn` |
+| `author` | texte | non (modèles sans organisation) | `facebook` |
+| `task` | texte | oui | `summarization` |
+| `license` | texte unifié, `unknown` si non déclarée | oui | `mit` |
+| `languages`, `libraries`, `datasets` | listes de textes (vides si rien de déclaré) | oui | `["en"]` |
+| `downloads`, `likes` | entiers ≥ 0 | non | `1020740`, `1650` |
+| `params_billions` | décimal ≥ 0 | non | `0.4` |
+| `last_modified` | date (type date de MongoDB) | non | `2024-02-13T18:02:05Z` |
+| `description` | texte de la fiche, sans Markdown ni code | non | |
+| `url` | texte | oui | `https://huggingface.co/facebook/bart-large-cnn` |
+| `cleaned_at`, `missing_fields` | date, liste de textes | non | suivi du nettoyage (non indexés dans Elasticsearch) |
+
+**Index** : un seul par collection, unique sur `model_id` (pas de doublon, et c'est lui que chaque upsert utilise). Aucun autre : les recherches et les filtres passent par Elasticsearch, et MongoDB n'est lu qu'en entier (nettoyage, réindexation). Justification : D15.
+
+Tests du stockage sur une vraie base (ignorés si MongoDB ne tourne pas) : `docker compose up -d mongo`, puis `cd scraper && uv run pytest`.
+
 ## Structure du dépôt
 
 ```
@@ -121,18 +174,7 @@ Pour essayer avant que `clean` soit rempli par le nettoyage (lot 3), on peut y c
 docker exec -i fitmodel-mongo mongoimport --db fitmodel --collection clean --jsonArray --mode upsert --upsertFields model_id < scripts/exemples_clean.json
 ```
 
-Format attendu d'un document `clean` (proposition, à valider avec les lots 2 et 3) :
-
-| Champ | Type | Exemple |
-|---|---|---|
-| `model_id`, `author`, `name` | texte | `facebook/bart-large-cnn`, `facebook`, `bart-large-cnn` |
-| `task`, `license` | texte | `summarization`, `mit` |
-| `languages`, `libraries`, `datasets` | listes de textes | `["en"]` |
-| `downloads`, `likes` | entiers | `1020740`, `1650` |
-| `params_billions` | décimal, ou absent si inconnu | `0.4` |
-| `last_modified` | date ISO | `2024-02-13T18:02:05Z` |
-| `description` | texte de la fiche, sans Markdown ni code | |
-| `url` | texte | `https://huggingface.co/facebook/bart-large-cnn` |
+Le format d'un document `clean` est décrit dans la section [Stockage (MongoDB)](#stockage-mongodb) : MongoDB refuse tout document qui ne le respecte pas.
 
 ## API de recherche (FastAPI)
 

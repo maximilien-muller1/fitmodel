@@ -92,14 +92,29 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Limite connue** : pendant la reconstruction (quelques secondes), la recherche ne renvoie rien. Amélioration possible : construire le nouvel index à côté (`models_v2`), puis faire pointer d'un coup l'alias `models` vers lui, sans coupure.
 - **Dépendances** : déclarées en tête du script (format standard des scripts Python, lu par `uv run`) : pas de projet à installer pour un seul fichier.
 
-## D19 – L'API cherche dans Elasticsearch seulement (lot 6)
+## D14 – Un schéma MongoDB par collection : souple pour `raw`, strict pour `clean` (lot 2)
 
-> Numérotation : D14 à D18 sont réservées aux lots 2 et 3 (PR #19 et #20), en attente de fusion.
+- **Contexte** : MongoDB accepte par défaut n'importe quel document. Une erreur de nettoyage (« 1.65k » laissé en texte, date en texte, champ mal nommé) ne serait découverte qu'à la réindexation, voire jamais.
+- **Décision** : un validateur `$jsonSchema` sur chaque collection (`validationLevel: strict`, `validationAction: error`), défini dans `scraper/fitmodel_scraper/storage.py` et appliqué à chaque démarrage (`create_collection`, ou `collMod` si la collection existe déjà).
+  - `raw` : seuls `model_id`, `url`, `task` et `scraped_at` sont obligatoires ; tout autre champ est accepté, en texte brut (D8). Un document sans `model_id` est refusé.
+  - `clean` : chaque champ a un type (entiers ≥ 0 pour `downloads` et `likes`, vraie date pour `last_modified`, listes de textes…) et `additionalProperties: false` refuse tout champ inconnu, comme `dynamic: strict` dans Elasticsearch (D12).
+- **Justification** : on garde la souplesse de MongoDB là où elle sert (la donnée brute, dont la forme dépend du site) et on impose un contrat là où les autres briques en dépendent (`clean` est lu par la réindexation et, à travers Elasticsearch, par l'API). L'erreur apparaît au moment de l'écriture, avec le document fautif.
+- **`last_modified` en date MongoDB plutôt qu'en texte ISO** : tri et filtres par période corrects quel que soit le format, et le client Elasticsearch la convertit tout seul. Les exemples de `scripts/exemples_clean.json` utilisent le format étendu `{"$date": "…"}` que lit `mongoimport`.
+- **Champs de suivi** : `cleaned_at` et `missing_fields` (champs absents de la fiche, marqués au nettoyage) restent dans Mongo : `reindex.py` n'envoie que les champs du mapping.
+- **Alternative écartée** : un ODM (MongoEngine, Beanie) qui valide en Python : le contrôle ne s'appliquerait qu'à notre code, alors que le validateur protège aussi `mongoimport` et `mongosh`.
+
+## D15 – Un seul index par collection : unique sur `model_id` (lot 2)
+
+- **Décision** : `raw` et `clean` ont chacune un index unique sur `model_id` (en plus de `_id`), et aucun autre.
+- **Justification** : chaque index doit servir une requête réelle. Ici, MongoDB ne fait que trois choses : retrouver un modèle par `model_id` (chaque upsert, d'où l'index, qui interdit aussi les doublons : D4), lire `raw` en entier (nettoyage) et lire `clean` en entier (réindexation). Les recherches et filtres de l'application (tâche, licence, taille, popularité) passent par Elasticsearch. Un index sur `task` ou `downloads` dans Mongo ne serait utilisé par aucune requête et ralentirait chaque écriture.
+- **À revoir si** une requête MongoDB filtrée apparaît (par exemple « fiches scrapées depuis hier » pour un nettoyage incrémental : index sur `scraped_at`).
+
+## D19 – L'API cherche dans Elasticsearch seulement (lot 6)
 
 - **Décision** : `/search` n'interroge qu'Elasticsearch ; MongoDB n'est pas lu par l'API. La requête est construite par des fonctions pures (`api/fitmodel_api/search.py`), testées sans Elasticsearch ; `main.py` ne fait que valider les paramètres, appeler Elasticsearch et gérer les erreurs.
 - **Justification** : Elasticsearch fait tout ce dont la recherche a besoin en une requête (score de pertinence, filtres, compteurs, surlignage) ; Mongo reste la référence d'où l'index est reconstruit (D13). Séparer construction de la requête et appel réseau rend chaque règle testable en une ligne.
 - **Validation par FastAPI** : types et bornes déclarés dans la signature de la route (`size` ≤ 50, `page` ≥ 1, `sort` parmi 4 valeurs, `updated_after` une date…) : un paramètre invalide est refusé (422) avant d'interroger Elasticsearch, et la documentation `/docs` est générée à partir de ces mêmes déclarations. Pagination limitée aux 10 000 premiers résultats (`index.max_result_window` d'Elasticsearch).
-- **Erreurs** : index absent ou Elasticsearch injoignable → 503 avec un message qui dit quoi faire, au lieu d'une erreur 500.
+- **Erreurs** : index absent ou Elasticsearch injoignable → 503 avec un message qui dit quoi faire ; toute autre erreur d'Elasticsearch → 502, au lieu d'une erreur 500 sans explication.
 
 ## D20 – Compteurs à facettes « disjonctives » avec `post_filter` (lot 6)
 
@@ -113,6 +128,25 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Décision** : `multi_match` de type `best_fields` sur `name^3` et `description` ; tris possibles par pertinence (défaut), téléchargements, likes ou date de mise à jour, avec `missing: _last`.
 - **Justification** : un mot présent dans le nom du modèle (« bart », « summarization ») est un signal bien plus fort qu'une mention dans une longue fiche. Les modèles dont un champ est absent (D16) restent visibles, mais après les autres. Le boost de popularité dans le score (`function_score`), l'autocomplétion et la tolérance aux fautes de frappe viennent au lot 9.
 - **Filtre de taille** : `max_params` exclut les modèles de taille inconnue, car on ne peut pas garantir qu'ils tiennent sur l'infrastructure demandée.
+
+## D22 – Collecte incrémentale : Redis retient la date de mise à jour de chaque modèle (lot 4)
+
+- **Décision** : un hash Redis `fitmodel:last_modified` associe chaque `model_id` à la date lue sur sa carte de la page de liste. Sur chaque page de liste, une seule requête `HMGET` donne les dates connues des 30 modèles ; une fiche dont la date n'a pas changé n'est pas retéléchargée (compteur `fitmodel/skipped_unchanged`). La date n'est enregistrée qu'après l'écriture réussie dans Mongo : `RedisSeenPipeline` est placé après `MongoRawPipeline`.
+- **Justification** : la date est sur la page de liste (D7), donc connue avant d'ouvrir la fiche ; une relance ne coûte que les pages de liste (mesuré : 30 fiches en 75 s, puis 0 fiche en 3 s). Un hash plutôt qu'un simple ensemble d'URLs déjà vues : on repère aussi les fiches **modifiées**, pas seulement les nouvelles.
+- **Si Redis tombe** : un avertissement, et la collecte continue en entier ; l'upsert sur `model_id` évite les doublons. Redis n'est qu'une mémoire de travail, Mongo reste la référence.
+- **Limites** : les pages de liste sont toujours relues ; les téléchargements et likes d'un modèle inchangé ne sont pas rafraîchis (amélioration : une collecte complète périodique avec `SCRAPER_INCREMENTAL=false`) ; si Redis perd ses données, la collecte suivante est complète (amélioration : reconstruire la mémoire depuis `raw`).
+
+## D23 – Aucun document vide en base (lot 4)
+
+- **Décision** : `ValidationPipeline`, avant l'écriture, écarte une fiche sans `model_id`, ou sans aucun des champs presque toujours présents sur une fiche (texte, téléchargements, likes). Elle est comptée (`fitmodel/dropped/…`), et comme elle n'atteint pas Redis, elle sera retentée à la collecte suivante.
+- **Justification** : une page vide est une page qui n'est pas une fiche, ou un site qui a changé ; l'insérer polluerait `raw`, puis `clean` et l'index. Une fiche à qui il ne manque que le texte reste gardée (13 modèles sur 300 n'en ont pas).
+
+## D24 – Alerte de changement du site en fin de collecte (lot 4)
+
+- **Décision** : à la fermeture du spider (`closed`), un ERROR « Le site a probablement changé de structure » et le compteur `fitmodel/alert` quand une première page de liste ne contient aucune carte, quand au moins une fiche vide a été écartée, ou quand, sur au moins 20 fiches, plus de 50 % n'ont pas un champ.
+- **Justification des seuils** : manques normaux mesurés sur 300 fiches (taille 30 %, licence 21 %, texte 4 %, autres 0 %), alors qu'un sélecteur cassé donne 100 %. Au moins 20 fiches : une collecte incrémentale peut n'en relire que 2, et 1 manque sur 2 ne veut rien dire.
+- **Testé** : classe CSS des cartes renommée → alerte ; libellé « Downloads last month » renommé → « 25/25 fiches sans downloads ».
+- **Limite** : le scraper se termine quand même avec succès (code de sortie 0), donc le nettoyage démarre ensuite. Amélioration : un code de sortie 1 en cas d'alerte, pour arrêter la chaîne (lot 10).
 
 ## D25 – Cache des recherches dans Redis pendant 10 minutes (lot 7)
 
@@ -172,4 +206,4 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Erreurs** : API arrêtée, index absent (503), limite atteinte (429) : un message dit quoi faire, avec un bouton « Réessayer ». Une erreur n'est jamais gardée en cache.
 - **Limite** : l'API voit une seule adresse IP, celle du conteneur `front`, donc tous les visiteurs partagent la limite de 60 recherches par minute. Suffisant pour une démonstration ; amélioration : transmettre l'adresse du visiteur (`X-Forwarded-For`) et que l'API ne l'accepte que de l'interface.
 
-*(À compléter au fil des lots.)*
+*(À compléter au fil des lots : TTL du cache, rate limiting…)*
