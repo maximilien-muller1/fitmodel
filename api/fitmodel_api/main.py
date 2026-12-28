@@ -4,6 +4,7 @@ Lancement : `uv run uvicorn fitmodel_api.main:app --reload` (dossier api/), ou l
 Documentation interactive générée par FastAPI : http://localhost:8000/docs
 """
 
+import logging
 import os
 from datetime import date, datetime
 from enum import StrEnum
@@ -12,6 +13,7 @@ from typing import Annotated
 from elasticsearch import ApiError, Elasticsearch, NotFoundError
 from elasticsearch import ConnectionError as ESConnectionError
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from fitmodel_api.search import MAX_RESULT_WINDOW, SearchParams, build_search_body, format_response
@@ -20,11 +22,25 @@ from fitmodel_api.search import MAX_RESULT_WINDOW, SearchParams, build_search_bo
 ES_URL = os.getenv("ES_URL", "http://localhost:9200")
 ES_INDEX = os.getenv("ES_INDEX", "models")
 
+# Journal d'uvicorn : ses messages apparaissent dans `docker compose logs api`
+logger = logging.getLogger("uvicorn.error")
+
 app = FastAPI(
     title="Fitmodel API",
     description="Recherche de modèles d'IA générative open source, à partir des fiches Hugging Face.",
     version="0.1.0",
 )
+
+
+@app.exception_handler(ApiError)
+def elasticsearch_error(_request, error: ApiError):
+    """Erreur d'Elasticsearch qu'aucune route n'a traitée (requête refusée, surcharge…) : un message clair, pas une 500.
+
+    502 (Bad Gateway) : notre API fonctionne, c'est le service qu'elle interroge qui a répondu une erreur.
+    """
+    logger.error("Erreur Elasticsearch : %s", error)
+    return JSONResponse({"detail": f"Elasticsearch a répondu une erreur {error.status_code}"}, status_code=502)
+
 
 # Un seul client pour toute l'application : il garde ses connexions ouvertes entre deux requêtes
 _es = Elasticsearch(ES_URL, request_timeout=10)

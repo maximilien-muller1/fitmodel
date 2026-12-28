@@ -130,12 +130,10 @@ Format : **contexte → décision → justification → alternatives écartées*
 
 ## D19 – L'API cherche dans Elasticsearch seulement (lot 6)
 
-> Numérotation : D14 à D18 sont réservées aux lots 2 et 3 (PR #19 et #20), en attente de fusion.
-
 - **Décision** : `/search` n'interroge qu'Elasticsearch ; MongoDB n'est pas lu par l'API. La requête est construite par des fonctions pures (`api/fitmodel_api/search.py`), testées sans Elasticsearch ; `main.py` ne fait que valider les paramètres, appeler Elasticsearch et gérer les erreurs.
 - **Justification** : Elasticsearch fait tout ce dont la recherche a besoin en une requête (score de pertinence, filtres, compteurs, surlignage) ; Mongo reste la référence d'où l'index est reconstruit (D13). Séparer construction de la requête et appel réseau rend chaque règle testable en une ligne.
 - **Validation par FastAPI** : types et bornes déclarés dans la signature de la route (`size` ≤ 50, `page` ≥ 1, `sort` parmi 4 valeurs, `updated_after` une date…) : un paramètre invalide est refusé (422) avant d'interroger Elasticsearch, et la documentation `/docs` est générée à partir de ces mêmes déclarations. Pagination limitée aux 10 000 premiers résultats (`index.max_result_window` d'Elasticsearch).
-- **Erreurs** : index absent ou Elasticsearch injoignable → 503 avec un message qui dit quoi faire, au lieu d'une erreur 500.
+- **Erreurs** : index absent ou Elasticsearch injoignable → 503 avec un message qui dit quoi faire ; toute autre erreur d'Elasticsearch → 502, au lieu d'une erreur 500 sans explication.
 
 ## D20 – Compteurs à facettes « disjonctives » avec `post_filter` (lot 6)
 

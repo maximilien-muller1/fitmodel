@@ -1,8 +1,9 @@
 """Tests des routes FastAPI avec un faux client Elasticsearch : validation des paramètres et erreurs."""
 
 import pytest
+from elastic_transport import ApiResponseMeta, HttpHeaders, NodeConfig
+from elasticsearch import BadRequestError, NotFoundError
 from elasticsearch import ConnectionError as ESConnectionError
-from elasticsearch import NotFoundError
 from fastapi.testclient import TestClient
 
 from fitmodel_api.main import app, get_es
@@ -90,6 +91,16 @@ def test_elasticsearch_injoignable_503(client):
     response = client.get("/search")
     app.dependency_overrides.clear()
     assert response.status_code == 503
+
+
+def test_autre_erreur_elasticsearch_502(client):
+    # Une requête refusée par Elasticsearch (400) : message clair, au lieu d'une erreur 500 sans explication
+    meta = ApiResponseMeta(400, "1.1", HttpHeaders(), 0.0, NodeConfig("http", "localhost", 9200))
+    app.dependency_overrides[get_es] = lambda: FakeES(error=BadRequestError("parsing_exception", meta, {}))
+    response = client.get("/search")
+    app.dependency_overrides.clear()
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Elasticsearch a répondu une erreur 400"}
 
 
 def test_health(client, fake_es):
