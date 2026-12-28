@@ -125,6 +125,7 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Décision** : `python -m fitmodel_scraper.clean` relit tout `raw` et remplace chaque document de `clean` (upsert sur `model_id`, écriture par paquets de 500 avec `bulk_write(ordered=False)`). Dans Docker Compose, le service `cleaner` (même image que le scraper) démarre quand le scraper a terminé sans erreur (`service_completed_successfully`).
 - **Justification** : séparer collecte et nettoyage permet de corriger une règle et de la rejouer sur toutes les fiches en quelques secondes, sans re-télécharger Hugging Face (D3). Le remplacement complet (plutôt que `$set`) fait disparaître de `clean` un champ devenu absent. Un document refusé par le schéma de `clean` (D14) n'empêche pas d'écrire les autres, mais il est affiché et le script sort en erreur (code 1).
 - **Alternative écartée** : nettoyer dans un pipeline Scrapy, au moment de la collecte : plus simple, mais toute correction du nettoyage obligerait à re-scraper.
+- **Dépôts écartés** : un dépôt à « 0 params » n'est pas un modèle et n'entre pas dans `clean` (relecture de Max : 5 dépôts de statistiques `unslothai/*`, jusqu'à 984 000 téléchargements, sinon en tête des tris par popularité). Il reste dans `raw`. Une taille absente n'écarte jamais un modèle : c'est le cas de 30 % des fiches.
 
 ## D22 – Collecte incrémentale : Redis retient la date de mise à jour de chaque modèle (lot 4)
 

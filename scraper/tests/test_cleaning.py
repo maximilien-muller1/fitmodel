@@ -11,6 +11,7 @@ from fitmodel_scraper.cleaning import (
     clean_description,
     clean_document,
     clean_list,
+    is_model,
     normalize_license,
     parse_count,
     parse_date,
@@ -164,6 +165,18 @@ def test_clean_document_marque_les_champs_absents():
     assert doc["missing_fields"] == ["downloads", "likes", "params_billions", "last_modified", "description", "license"]
 
 
+def test_la_tache_declaree_par_la_fiche_passe_avant_celle_de_la_liste():
+    raw = {"model_id": "org/m", "url": "u", "task": "summarization", "tags": {"pipeline_tag": ["text-generation"]}}
+    assert clean_document(raw)["task"] == "text-generation"
+    assert clean_document({**raw, "tags": {"pipeline_tag": []}})["task"] == "summarization"
+
+
+def test_un_depot_sans_parametre_n_est_pas_un_modele():
+    assert not is_model({"model_size": "0 params"})
+    assert is_model({"model_size": "22.7M params"})
+    assert is_model({"model_size": None})  # taille inconnue : on garde le modèle
+
+
 # --- Bout en bout sur MongoDB : raw -> clean, schéma respecté, relance sans doublon ---
 
 
@@ -181,6 +194,20 @@ def test_nettoyage_complet_respecte_le_schema(db, monkeypatch):
 
     assert clean.main() == 0  # relance : remplacement, pas de doublon
     assert db[CLEAN].count_documents({}) == 2
+
+
+def test_nettoyage_ecarte_les_depots_qui_ne_sont_pas_des_modeles(db, monkeypatch):
+    raw = raw_de_la_fiche_enregistree()
+    db[RAW].insert_many([raw, {**raw, "_id": 2, "model_id": "unslothai/repeat"}])
+    monkeypatch.setattr(clean, "get_database", lambda: (db.client, db))
+    monkeypatch.setattr(db.client, "close", lambda: None)
+    assert clean.main() == 0
+    assert db[CLEAN].count_documents({}) == 2
+
+    # Le dépôt déjà présent dans clean en est retiré quand on découvre qu'il n'a aucun paramètre
+    db[RAW].update_one({"model_id": "unslothai/repeat"}, {"$set": {"model_size": "0 params"}})
+    assert clean.main() == 0
+    assert db[CLEAN].distinct("model_id") == ["facebook/bart-large-cnn"]
 
 
 def test_nettoyage_signale_un_document_refuse(db, monkeypatch):

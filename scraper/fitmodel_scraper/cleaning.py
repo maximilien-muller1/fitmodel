@@ -149,6 +149,15 @@ def split_model_id(model_id: str) -> tuple[str | None, str]:
     return (author or None), name
 
 
+def is_model(raw: dict) -> bool:
+    """False pour un dépôt sans aucun paramètre (« 0 params ») : ce n'est pas un modèle.
+
+    Exemple : `unslothai/repeat`, un dépôt de statistiques d'Unsloth, sans description mais très téléchargé, donc
+    bien placé dans les listes de Hugging Face. Une taille absente, elle, est normale (30 % des fiches).
+    """
+    return (raw.get("model_size") or "").strip().lower() != "0 params"
+
+
 def clean_document(raw: dict) -> dict:
     """Un document `raw` -> un document `clean` conforme au schéma de storage.py.
 
@@ -161,7 +170,8 @@ def clean_document(raw: dict) -> dict:
     doc = {
         "model_id": model_id,
         "name": name,
-        "task": raw["task"],
+        # Tâche déclarée par la fiche elle-même ; à défaut, celle de la liste où le modèle a été trouvé
+        "task": (tags.get("pipeline_tag") or [raw["task"]])[0],
         "license": normalize_license(tags.get("license")),
         # Codes de langue en minuscules (« EN » et « en » sont la même langue)
         "languages": clean_list(tags.get("language"), lower=True),

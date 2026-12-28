@@ -13,7 +13,7 @@ from collections import Counter
 from pymongo import ReplaceOne
 from pymongo.errors import BulkWriteError
 
-from fitmodel_scraper.cleaning import clean_document
+from fitmodel_scraper.cleaning import clean_document, is_model
 from fitmodel_scraper.storage import CLEAN, RAW, get_database, prepare_database
 
 # Nombre de documents envoyés à MongoDB en une seule requête (bulk) : beaucoup plus rapide qu'un par un
@@ -53,8 +53,12 @@ def main() -> int:
     written = 0
     failures: list[tuple[str, str]] = []
     missing = Counter()  # nombre de fiches par champ manquant, pour repérer un changement du site
+    not_models = []  # dépôts écartés : ce ne sont pas des modèles (voir is_model)
     batch = []
     for raw_doc in raw.find():
+        if not is_model(raw_doc):
+            not_models.append(raw_doc["model_id"])
+            continue
         try:
             doc = clean_document(raw_doc)
         except (KeyError, TypeError, ValueError) as error:  # document raw incomplet ou inattendu
@@ -66,8 +70,11 @@ def main() -> int:
             written += write_batch(clean, batch, failures)
             batch = []
     written += write_batch(clean, batch, failures)
+    # Un dépôt écarté a pu être écrit dans clean par une version précédente du nettoyage : on l'en retire
+    clean.delete_many({"model_id": {"$in": not_models}})
 
     print(f"{written}/{total} fiches nettoyées dans '{CLEAN}', {len(failures)} en échec")
+    print(f"  écartés, pas des modèles (0 paramètre) : {len(not_models)}")
     for field, count in sorted(missing.items()):
         print(f"  champ absent : {field} = {count}")
     for model_id, reason in failures[:5]:
