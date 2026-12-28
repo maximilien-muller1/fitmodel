@@ -92,4 +92,21 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Limite connue** : pendant la reconstruction (quelques secondes), la recherche ne renvoie rien. Amélioration possible : construire le nouvel index à côté (`models_v2`), puis faire pointer d'un coup l'alias `models` vers lui, sans coupure.
 - **Dépendances** : déclarées en tête du script (format standard des scripts Python, lu par `uv run`) : pas de projet à installer pour un seul fichier.
 
+## D14 – Un schéma MongoDB par collection : souple pour `raw`, strict pour `clean` (lot 2)
+
+- **Contexte** : MongoDB accepte par défaut n'importe quel document. Une erreur de nettoyage (« 1.65k » laissé en texte, date en texte, champ mal nommé) ne serait découverte qu'à la réindexation, voire jamais.
+- **Décision** : un validateur `$jsonSchema` sur chaque collection (`validationLevel: strict`, `validationAction: error`), défini dans `scraper/fitmodel_scraper/storage.py` et appliqué à chaque démarrage (`create_collection`, ou `collMod` si la collection existe déjà).
+  - `raw` : seuls `model_id`, `url`, `task` et `scraped_at` sont obligatoires ; tout autre champ est accepté, en texte brut (D8). Un document sans `model_id` est refusé.
+  - `clean` : chaque champ a un type (entiers ≥ 0 pour `downloads` et `likes`, vraie date pour `last_modified`, listes de textes…) et `additionalProperties: false` refuse tout champ inconnu, comme `dynamic: strict` dans Elasticsearch (D12).
+- **Justification** : on garde la souplesse de MongoDB là où elle sert (la donnée brute, dont la forme dépend du site) et on impose un contrat là où les autres briques en dépendent (`clean` est lu par la réindexation et, à travers Elasticsearch, par l'API). L'erreur apparaît au moment de l'écriture, avec le document fautif.
+- **`last_modified` en date MongoDB plutôt qu'en texte ISO** : tri et filtres par période corrects quel que soit le format, et le client Elasticsearch la convertit tout seul. Les exemples de `scripts/exemples_clean.json` utilisent le format étendu `{"$date": "…"}` que lit `mongoimport`.
+- **Champs de suivi** : `cleaned_at` et `missing_fields` (champs absents de la fiche, marqués au nettoyage) restent dans Mongo : `reindex.py` n'envoie que les champs du mapping.
+- **Alternative écartée** : un ODM (MongoEngine, Beanie) qui valide en Python : le contrôle ne s'appliquerait qu'à notre code, alors que le validateur protège aussi `mongoimport` et `mongosh`.
+
+## D15 – Un seul index par collection : unique sur `model_id` (lot 2)
+
+- **Décision** : `raw` et `clean` ont chacune un index unique sur `model_id` (en plus de `_id`), et aucun autre.
+- **Justification** : chaque index doit servir une requête réelle. Ici, MongoDB ne fait que trois choses : retrouver un modèle par `model_id` (chaque upsert, d'où l'index, qui interdit aussi les doublons : D4), lire `raw` en entier (nettoyage) et lire `clean` en entier (réindexation). Les recherches et filtres de l'application (tâche, licence, taille, popularité) passent par Elasticsearch. Un index sur `task` ou `downloads` dans Mongo ne serait utilisé par aucune requête et ralentirait chaque écriture.
+- **À revoir si** une requête MongoDB filtrée apparaît (par exemple « fiches scrapées depuis hier » pour un nettoyage incrémental : index sur `scraped_at`).
+
 *(À compléter au fil des lots : types du mapping, TTL du cache, stratégie incrémentale…)*

@@ -24,9 +24,9 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 - [x] Au moins 100 modèles collectés (≈ 300 avec les réglages par défaut)
 
 ### Lot 2 – MongoDB 🟢 (B)
-- [ ] Collections `raw` et `clean`, schéma documenté
-- [ ] Clé métier `model_id` + upsert (pas de doublons)
-- [ ] Index justifiés
+- [x] Collections `raw` et `clean`, schéma documenté (et imposé par un validateur MongoDB)
+- [x] Clé métier `model_id` + upsert (pas de doublons)
+- [x] Index justifiés
 
 ## Semaine du 15 décembre
 

@@ -30,6 +30,11 @@ jobs:
       - name: Vérifier Elasticsearch
         run: curl -fsS http://localhost:9200
       - uses: astral-sh/setup-uv@v5        # uv, pour lancer le script de réindexation
+      - name: Collections, schémas et index MongoDB (lot 2)
+        working-directory: scraper
+        run: |
+          uv run python -m fitmodel_scraper.storage                               # crée raw et clean avec leur schéma
+          ! docker exec fitmodel-mongo mongosh fitmodel --quiet --eval 'db.clean.insertOne({model_id: "x"})'   # refusé par le schéma
       - name: Réindexation de test (5 documents d'exemple dans clean)
         run: |
           docker exec -i fitmodel-mongo mongoimport --db fitmodel --collection clean --jsonArray < scripts/exemples_clean.json
@@ -42,6 +47,11 @@ jobs:
 
   tests:                                   # tests automatiques du scraper, sur des pages enregistrées (sans Internet)
     runs-on: ubuntu-latest
+    services:                              # un MongoDB pour les tests du stockage (tests/test_storage.py)
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
     defaults:
       run:
         working-directory: scraper         # les commandes s'exécutent dans le dossier du scraper
