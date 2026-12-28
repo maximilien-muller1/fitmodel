@@ -11,7 +11,7 @@
     "downloads": 1020740,
     "likes": 1650,
     "params_billions": 0.4,
-    "last_modified": "2024-02-13T18:02:05Z",
+    "last_modified": {"$date": "2024-02-13T18:02:05Z"},
     "description": "BART large model fine-tuned on the CNN / Daily Mail dataset for abstractive summarization of English news articles.",
     "url": "https://huggingface.co/facebook/bart-large-cnn"
   },
@@ -27,7 +27,7 @@
     "downloads": 5340120,
     "likes": 1570,
     "params_billions": 8.0,
-    "last_modified": "2025-07-26T03:49:13Z",
+    "last_modified": {"$date": "2025-07-26T03:49:13Z"},
     "description": "Qwen3 large language model with 8 billion parameters, built for chat, reasoning and coding in many languages.",
     "url": "https://huggingface.co/Qwen/Qwen3-8B"
   },
@@ -43,7 +43,7 @@
     "downloads": 97722,
     "likes": 115,
     "params_billions": 0.0815,
-    "last_modified": "2024-09-26T09:12:41Z",
+    "last_modified": {"$date": "2024-09-26T09:12:41Z"},
     "description": "Distilled RoBERTa model fine-tuned on SQuAD 2.0 for extractive question answering, faster than the base model.",
     "url": "https://huggingface.co/deepset/tinyroberta-squad2"
   },
@@ -58,8 +58,7 @@
     "datasets": [],
     "downloads": 230025,
     "likes": 60,
-    "params_billions": null,
-    "last_modified": "2024-05-24T17:37:31Z",
+    "last_modified": {"$date": "2024-05-24T17:37:31Z"},
     "description": "Query encoder for conversational retrieval: it turns multi-turn dialogue questions into embeddings used to search documents.",
     "url": "https://huggingface.co/nvidia/dragon-multiturn-query-encoder"
   },
@@ -75,7 +74,7 @@
     "downloads": 101360,
     "likes": 378,
     "params_billions": 0.3,
-    "last_modified": "2023-12-28T13:54:18Z",
+    "last_modified": {"$date": "2023-12-28T13:54:18Z"},
     "description": "XLM-RoBERTa model fine-tuned to detect which language a text is written in.",
     "url": "https://huggingface.co/papluca/xlm-roberta-base-language-detection"
   }

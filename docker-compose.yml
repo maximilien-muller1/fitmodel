@@ -57,20 +57,6 @@ services:
       elasticsearch:
         condition: service_healthy
 
-  scraper:                                 # Scrapy : collecte les fiches Hugging Face et les écrit dans Mongo `raw`
-    build: ./scraper                       # image construite à partir de scraper/Dockerfile
-    container_name: fitmodel-scraper
-    environment:                           # réglages lus par settings.py ; ${VAR:-défaut} = valeur du fichier .env, sinon défaut
-      - MONGO_URI=mongodb://mongo:27017    # "mongo" = nom du service : Docker Compose le traduit en adresse du conteneur
-      - MONGO_DB=${MONGO_DB:-fitmodel}
-      - SCRAPER_TASKS=${SCRAPER_TASKS:-text-generation,summarization,feature-extraction,text-classification,question-answering}
-      - SCRAPER_MAX_PAGES_PER_TASK=${SCRAPER_MAX_PAGES_PER_TASK:-2}   # 2 pages x 5 tâches x 30 modèles ≈ 300 modèles
-      - DOWNLOAD_DELAY=${DOWNLOAD_DELAY:-2}
-    depends_on:
-      mongo:
-        condition: service_healthy         # attend que Mongo réponde avant de commencer la collecte
-    restart: "no"                          # une collecte complète puis arrêt (relance incrémentale : lot 4)
-
   api:                                     # API FastAPI : recherche dans l'index Elasticsearch `models` (lot 6)
     build: ./api                           # image construite à partir de api/Dockerfile
     container_name: fitmodel-api
@@ -88,6 +74,24 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped                # un service web : relancé s'il s'arrête (contrairement au scraper)
+
+  scraper:                                 # Scrapy : collecte les fiches Hugging Face et les écrit dans Mongo `raw`
+    build: ./scraper                       # image construite à partir de scraper/Dockerfile
+    container_name: fitmodel-scraper
+    environment:                           # réglages lus par settings.py ; ${VAR:-défaut} = valeur du fichier .env, sinon défaut
+      - MONGO_URI=mongodb://mongo:27017    # "mongo" = nom du service : Docker Compose le traduit en adresse du conteneur
+      - MONGO_DB=${MONGO_DB:-fitmodel}
+      - SCRAPER_TASKS=${SCRAPER_TASKS:-text-generation,summarization,feature-extraction,text-classification,question-answering}
+      - SCRAPER_MAX_PAGES_PER_TASK=${SCRAPER_MAX_PAGES_PER_TASK:-2}   # 2 pages x 5 tâches x 30 modèles ≈ 300 modèles
+      - DOWNLOAD_DELAY=${DOWNLOAD_DELAY:-2}
+      - REDIS_URL=redis://redis:6379/0     # mémoire des modèles déjà collectés (collecte incrémentale, lot 4)
+      - SCRAPER_INCREMENTAL=${SCRAPER_INCREMENTAL:-true}
+    depends_on:
+      mongo:
+        condition: service_healthy         # attend que Mongo réponde avant de commencer la collecte
+      redis:
+        condition: service_healthy         # et que Redis réponde (sans lui, la collecte serait complète)
+    restart: "no"                          # une collecte puis arrêt ; relance régulière de toute la chaîne : lot 10
 
   # --- À ajouter dans les lots suivants ---
   # redis côté api : (lot 7) cache des recherches + rate limiting
