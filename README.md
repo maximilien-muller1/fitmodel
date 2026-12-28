@@ -90,6 +90,22 @@ Un document de `raw` :
 
 En fin de collecte, Scrapy affiche ses statistiques, dont nos compteurs `fitmodel/…` : erreurs HTTP par code et champs absents par champ (voir D9 dans [`docs/decisions.md`](docs/decisions.md)).
 
+### Collecte incrémentale et robustesse
+
+Redis retient la date de mise à jour de chaque modèle collecté (hash `fitmodel:last_modified`). À la relance, les pages de liste sont relues, mais une fiche dont la date n'a pas changé n'est pas retéléchargée : 30 fiches en 75 s au premier passage, 0 fiche en 3 s au second.
+
+```bash
+docker compose up scraper                                            # relance : seules les fiches nouvelles ou modifiées
+docker exec fitmodel-redis redis-cli HLEN fitmodel:last_modified      # nombre de modèles retenus par Redis
+SCRAPER_INCREMENTAL=false docker compose up scraper                  # tout retélécharger (après l'ajout d'un champ)
+```
+
+- **Sans Redis**, la collecte continue en entier, avec un avertissement, et sans doublon grâce à l'upsert.
+- **Aucune fiche vide** n'est enregistrée : une fiche sans texte, sans téléchargements et sans likes est écartée et comptée (`fitmodel/dropped/…`).
+- **Changement du site** : en fin de collecte, un ERROR « Le site a probablement changé de structure » signale une première page de liste sans carte, une fiche vide écartée, ou un champ absent de plus de la moitié des fiches (sur au moins 20).
+
+Choix et limites : D22 à D24 dans [`docs/decisions.md`](docs/decisions.md).
+
 ## Stockage (MongoDB)
 
 Base `fitmodel`, deux collections décrites dans [`scraper/fitmodel_scraper/storage.py`](scraper/fitmodel_scraper/storage.py) (schémas et index commentés) :
