@@ -251,6 +251,9 @@ def similar(
     try:
         # _id = model_id dans l'index (scripts/reindex.py) : on vérifie d'abord que le modèle existe
         if not es.exists(index=index, id=model_id):
+            # exists répond aussi False quand l'index entier est absent : ne pas accuser le modèle à tort
+            if not es.indices.exists(index=index):
+                raise HTTPException(503, f"Index '{index}' absent : lancer `uv run scripts/reindex.py`")
             raise HTTPException(404, f"Modèle inconnu : {model_id}")
         response = es.search(index=index, **build_similar_body(index, model_id, size))
     except NotFoundError:

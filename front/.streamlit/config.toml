@@ -1,0 +1,17 @@
+# Réglages de Streamlit, lus au démarrage
+
+[server]
+# Pas d'ouverture automatique d'un navigateur (il n'y en a pas dans le conteneur)
+headless = true
+
+[browser]
+# Adresse affichée au démarrage. Sans ce réglage, Streamlit interroge un site extérieur pour connaître
+# l'adresse IP publique de la machine, et l'écrit dans les logs
+serverAddress = "localhost"
+# Pas d'envoi de statistiques d'utilisation à Streamlit
+gatherUsageStats = false
+
+[client]
+# En cas d'erreur imprévue, le visiteur ne voit pas le détail du code (il reste dans les logs du conteneur)
+showErrorDetails = "none"
+toolbarMode = "minimal"

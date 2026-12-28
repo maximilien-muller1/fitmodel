@@ -94,8 +94,22 @@ services:
       retries: 5
     restart: unless-stopped                # un service web : relancé s'il s'arrête (contrairement au scraper)
 
-  # --- À ajouter dans les lots suivants ---
-  # front:     (lot 8)  build: ./front     → dépend de api
+  front:                                   # Interface web (Streamlit) : ne parle qu'à l'API (lot 8)
+    build: ./front                         # image construite à partir de front/Dockerfile
+    container_name: fitmodel-front
+    environment:
+      - API_URL=http://api:8000            # "api" = nom du service
+    ports:
+      - "8501:8501"                        # l'interface : http://localhost:8501
+    depends_on:
+      api:
+        condition: service_healthy         # attend que l'API réponde avant de démarrer
+    healthcheck:                           # adresse prévue par Streamlit pour savoir s'il fonctionne
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped                # un service web : relancé s'il s'arrête
 
 volumes:                                   # volumes nommés : stockage persistant géré par Docker
   mongo_data:
