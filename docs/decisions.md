@@ -156,4 +156,20 @@ Format : **contexte → décision → justification → alternatives écartées*
 - **Essais** : `Qwen3-8B` → `Qwen3-4B`, `Qwen3-14B`… ; `bge-small-en-v1.5` → autres modèles bge ; `roberta-base-squad2` → autres modèles SQuAD 2.0.
 - **Limite** : la ressemblance ne porte que sur les mots. Deux modèles décrits différemment mais faits pour la même tâche ne se trouvent pas ; c'est ce que permettrait une recherche sémantique par embeddings (bonus IA, lots 11-12).
 
+## D31 – Interface en Streamlit (lot 8)
+
+- **Décision** : l'interface est écrite en Python avec Streamlit, dans son propre service Docker (`front`, port 8501).
+- **Justification** : le projet porte sur la donnée, pas sur le développement web. Streamlit fournit la barre de recherche, les filtres et la pagination en Python, langage de tout le reste du projet, et ses pages se testent sans navigateur (`AppTest`).
+- **Fonctionnement à connaître** : Streamlit relance `app.py` en entier à chaque action. Les filtres choisis et le numéro de page sont donc gardés dans `st.session_state`, propre à chaque visiteur. Une valeur choisie reste proposée même quand son compteur tombe à 0, sinon on ne pourrait plus la retirer.
+- **Alternatives écartées** : React ou Vue (deuxième langage et étape de compilation, pour la même page) ; des pages HTML rendues par FastAPI (filtres et état à réécrire à la main).
+- **Limite** : Streamlit envoie le texte quand on valide (Entrée), pas à chaque lettre. L'autocomplétion pendant la frappe (`/suggest`, D27) est donc disponible dans l'API, mais pas dans l'interface. Amélioration : un composant comme `streamlit-searchbox`.
+
+## D32 – L'interface ne parle qu'à l'API et ne lui fait pas confiance aveuglément (lot 8)
+
+- **Décision** : l'interface appelle seulement `/search` et `/similar`. Elle ne connaît ni Elasticsearch, ni MongoDB, ni Redis : on peut changer l'index sans la toucher.
+- **Texte des fiches** : il vient d'Internet et peut contenir du HTML, voire un script. `display.highlighted` neutralise tout le texte, puis rétablit seulement les balises `<mark>` du surlignage ; seuls les liens vers `https://huggingface.co/` sont cliquables.
+- **Cache d'une minute** (`st.cache_data`) : comme le script est relancé à chaque clic, ouvrir les modèles similaires referait sinon la recherche. Il s'ajoute au cache Redis (D25), qui accélère la réponse mais ne réduit pas le nombre de requêtes comptées par la limite (D26). Conséquence : après une réindexation, l'interface peut montrer l'ancien résultat pendant une minute au plus.
+- **Erreurs** : API arrêtée, index absent (503), limite atteinte (429) : un message dit quoi faire, avec un bouton « Réessayer ». Une erreur n'est jamais gardée en cache.
+- **Limite** : l'API voit une seule adresse IP, celle du conteneur `front`, donc tous les visiteurs partagent la limite de 60 recherches par minute. Suffisant pour une démonstration ; amélioration : transmettre l'adresse du visiteur (`X-Forwarded-For`) et que l'API ne l'accepte que de l'interface.
+
 *(À compléter au fil des lots.)*

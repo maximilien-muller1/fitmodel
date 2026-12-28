@@ -59,7 +59,7 @@ docker compose ps                 # vérifie que tout est "healthy"
 | Elasticsearch | http://localhost:9200 |
 | Kibana (optionnel, `docker compose --profile dev up -d`) | http://localhost:5601 |
 | API (documentation interactive) | http://localhost:8000/docs |
-| Interface (à venir, lot 8) | http://localhost:8501 |
+| **Interface** | http://localhost:8501 |
 
 ## Collecte des données
 
@@ -164,7 +164,7 @@ curl -s localhost:8000/health
 
 La réponse contient `total`, les `results` de la page (avec `highlight` : nom et extraits de la description, mots trouvés entourés de `<mark>`) et `facets` : pour chaque filtre, les valeurs et leur nombre de modèles. Le compteur d'un filtre ignore ses propres valeurs choisies (facettes « disjonctives », D20) : avec `license=mit`, le compteur des licences continue d'afficher `apache-2.0 (35)` pour pouvoir l'ajouter.
 
-Tests (dans `api/`) : `uv run pytest` (42 tests sans Elasticsearch, dont 10 sur le cache et la limite de requêtes avec un faux Redis en mémoire ; 15 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
+Tests (dans `api/`) : `uv run pytest` (43 tests sans Elasticsearch, dont 10 sur le cache et la limite de requêtes avec un faux Redis en mémoire ; 15 sur un vrai Elasticsearch, ignorés s'il ne tourne pas : `docker compose up -d elasticsearch`).
 
 ### Pertinence et fonctions avancées (Elasticsearch)
 
@@ -192,6 +192,23 @@ docker compose stop redis                                                       
 ```
 
 Si Redis ne répond pas, la recherche continue sans cache et sans limite (D25, D26). Réglages : `SEARCH_CACHE_TTL_SECONDS` et `RATE_LIMIT_PER_MINUTE` dans `.env`.
+
+## Interface web (Streamlit)
+
+Le service `front` démarre avec `docker compose up` : http://localhost:8501. Code : [`front/`](front/) (`app.py` est la page, `fitmodel_front/client.py` appelle l'API, `fitmodel_front/display.py` met les résultats en forme).
+
+- **Recherche** dans le nom et la description, mots trouvés surlignés, petites fautes de frappe tolérées. Les fiches sont en anglais : chercher avec des mots anglais.
+- **Filtres** par tâche, licence, langue, librairie et organisation, avec le nombre de modèles de chaque valeur ; plus la taille maximum et la date de mise à jour.
+- **Tri** par pertinence, téléchargements, likes ou date de mise à jour, et 10 résultats par page.
+- **Modèles similaires** sous chaque résultat.
+
+L'interface ne parle qu'à l'API, jamais directement à Elasticsearch, MongoDB ou Redis. Si l'API est arrêtée, si l'index n'existe pas encore ou si la limite de requêtes est atteinte, un message l'explique. Choix et limites : D31 et D32 dans [`docs/decisions.md`](docs/decisions.md).
+
+```bash
+docker compose up -d --build front         # reconstruire l'interface après une modification
+cd front && uv run streamlit run app.py    # sans Docker (l'API doit tourner sur localhost:8000)
+cd front && uv run pytest                  # tests, avec une fausse API
+```
 
 ## Choix techniques
 

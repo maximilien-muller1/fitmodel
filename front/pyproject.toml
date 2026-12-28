@@ -1,0 +1,19 @@
+[project]
+name = "fitmodel-front"
+version = "0.1.0"
+description = "Interface web de Fitmodel (Streamlit)"
+requires-python = ">=3.12"
+dependencies = [
+    "requests==2.34.2",
+    "streamlit==1.69.0",
+]
+
+# Dépendances utiles seulement pour développer (tests), pas installées dans l'image Docker
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

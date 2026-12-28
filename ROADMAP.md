@@ -59,7 +59,7 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 - [x] Rate limiting de l'API
 
 ### Lot 8 – Interface web 🟢🔵 (B)
-- [ ] Barre de recherche, résultats, filtres avec compteurs, surlignage
+- [x] Barre de recherche, résultats, filtres avec compteurs, surlignage
 
 ## Semaine du 5 janvier
 

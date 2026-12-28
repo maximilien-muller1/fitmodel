@@ -3,6 +3,8 @@
 Les mêmes fonctionnalités sont testées sur un vrai Elasticsearch dans test_integration.py.
 """
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -61,6 +63,9 @@ class FakeES:
 
     known = {"facebook/bart-large-cnn"}
 
+    def __init__(self, index_exists=True):
+        self.indices = SimpleNamespace(exists=lambda index: index_exists)
+
     def exists(self, index, id):
         return id in self.known
 
@@ -95,6 +100,13 @@ def test_similar_modele_inconnu_404(client):
     response = client.get("/similar/organisation/inconnu")
     assert response.status_code == 404
     assert "organisation/inconnu" in response.json()["detail"]
+
+
+def test_similar_index_absent_503(client):
+    app.dependency_overrides[get_es] = lambda: FakeES(index_exists=False)
+    response = client.get("/similar/organisation/inconnu")
+    assert response.status_code == 503
+    assert "reindex" in response.json()["detail"]
 
 
 def test_similar_model_id_avec_une_barre(client):

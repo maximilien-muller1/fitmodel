@@ -22,8 +22,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Valider docker-compose.yml
         run: docker compose config -q      # erreur si le fichier est invalide
-      - name: Construire les images du scraper et de l'API
-        run: docker compose build scraper api   # vérifie que les Dockerfile fonctionnent (le scraper n'est pas lancé
+      - name: Construire les images du scraper, de l'API et de l'interface
+        run: docker compose build scraper api front   # vérifie que les Dockerfile fonctionnent (le scraper n'est pas lancé
                                                 # en CI : il interrogerait Hugging Face à chaque PR)
       - name: Démarrer les bases de données et attendre qu'elles soient saines
         run: docker compose up -d --wait mongo redis elasticsearch   # --wait : échoue si un service n'est pas "healthy"
@@ -45,6 +45,10 @@ jobs:
           curl -fsS "http://localhost:8000/suggest?q=bar" | grep -q 'facebook/bart-large-cnn'          # autocomplétion (lot 9)
           curl -fsS "http://localhost:8000/similar/facebook/bart-large-cnn" > /dev/null               # modèles similaires (lot 9)
           curl -fsS "http://localhost:8000/search?license=mit" | grep -q '"total":2'
+      - name: Interface (lot 8) dans son conteneur
+        run: |
+          docker compose up -d --wait front                                       # échoue si le healthcheck ne passe pas
+          docker compose exec -T front python -c "from fitmodel_front import client; assert client.search({})['total'] == 5"   # elle joint l'API
       - name: Arrêter
         if: always()
         run: docker compose down -v
@@ -77,6 +81,17 @@ jobs:
     defaults:
       run:
         working-directory: api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Pytest
+        run: uv run pytest
+
+  front:                                   # tests de l'interface, avec une fausse API (ni navigateur ni Docker)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: front
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
