@@ -12,6 +12,7 @@ dependencies = [
     "twisted==25.5.0",
     "pymongo==4.9.1",
     "redis==5.0.8",
+    "lxml==6.2.1",  # utilisé directement par le nettoyage (cleaning.py)
 ]
 
 # Dépendances utiles seulement pour développer (tests), pas installées dans l'image Docker

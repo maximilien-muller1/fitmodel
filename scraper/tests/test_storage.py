@@ -1,36 +1,18 @@
 """Tests du stockage MongoDB (schémas et index), sur une vraie base MongoDB.
 
-Base de test séparée (`fitmodel_test`), supprimée à chaque test. Sans MongoDB joignable, ces tests sont
-ignorés (skip) : `docker compose up -d mongo` avant `uv run pytest` pour les lancer en local. Dans la CI,
-le job `tests` démarre un MongoDB.
+La fixture `db` (base de test `fitmodel_test`, ignorée sans MongoDB) est dans conftest.py.
 """
 
 from pathlib import Path
 
 import pytest
 from bson import json_util
-from pymongo import MongoClient
-from pymongo.errors import DuplicateKeyError, ServerSelectionTimeoutError, WriteError
+from pymongo.errors import DuplicateKeyError, WriteError
 
-from fitmodel_scraper.storage import CLEAN, MONGO_URI, RAW, prepare_database
+from fitmodel_scraper.storage import CLEAN, RAW, prepare_database
 
 # Les 5 documents d'exemple au format `clean`, utilisés aussi par la CI pour tester la réindexation
 EXEMPLES = Path(__file__).parents[2] / "scripts" / "exemples_clean.json"
-
-
-@pytest.fixture
-def db():
-    client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=2000)
-    try:
-        client.admin.command("ping")
-    except ServerSelectionTimeoutError:
-        pytest.skip("MongoDB n'est pas joignable (lancer `docker compose up -d mongo`)")
-    client.drop_database("fitmodel_test")
-    database = client["fitmodel_test"]
-    prepare_database(database)
-    yield database
-    client.drop_database("fitmodel_test")
-    client.close()
 
 
 def exemple():
