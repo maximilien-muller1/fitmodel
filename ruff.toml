@@ -9,4 +9,4 @@ select = ["E4", "E7", "E9", "W", "F", "I", "B", "BLE", "UP"]
 
 [lint.isort]
 # Notre propre package : ses imports sont rangés à part, après ceux des librairies externes
-known-first-party = ["fitmodel_scraper"]
+known-first-party = ["fitmodel_scraper", "fitmodel_api"]
