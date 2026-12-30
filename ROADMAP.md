@@ -36,8 +36,8 @@ Légende de la note visée : 🟢 socle (10-12) · 🔵 intermédiaire (13-16) �
 - [x] Script `scripts/reindex.py` : reconstruit l'index entièrement depuis Mongo, sans re-scraper 🟣
 
 ### Lot 6 – API FastAPI 🟢🔵 (B)
-- [ ] `/search` : recherche plein texte
-- [ ] Filtres (tâche, licence, taille…) + compteurs (agrégations)
+- [x] `/search` : recherche plein texte
+- [x] Filtres (tâche, licence, taille…) + compteurs (agrégations)
 
 ## Vacances (22 décembre – 4 janvier)
 
