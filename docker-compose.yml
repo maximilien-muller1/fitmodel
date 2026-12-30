@@ -93,6 +93,20 @@ services:
         condition: service_healthy         # et que Redis réponde (sans lui, la collecte serait complète)
     restart: "no"                          # une collecte puis arrêt ; relance régulière de toute la chaîne : lot 10
 
+  cleaner:                                 # Nettoyage : lit Mongo `raw`, écrit Mongo `clean` (lot 3)
+    build: ./scraper                       # même image que le scraper (le code du nettoyage est dans le même package)
+    container_name: fitmodel-cleaner
+    command: ["python", "-m", "fitmodel_scraper.clean"]   # remplace la commande par défaut de l'image (scrapy crawl)
+    environment:
+      - MONGO_URI=mongodb://mongo:27017
+      - MONGO_DB=${MONGO_DB:-fitmodel}
+    depends_on:
+      mongo:
+        condition: service_healthy
+      scraper:
+        condition: service_completed_successfully   # démarre quand la collecte est terminée sans erreur
+    restart: "no"                          # un nettoyage complet puis arrêt ; relancer : docker compose up cleaner
+
   # --- À ajouter dans les lots suivants ---
   # redis côté api : (lot 7) cache des recherches + rate limiting
   # front:     (lot 8)  build: ./front     → dépend de api
